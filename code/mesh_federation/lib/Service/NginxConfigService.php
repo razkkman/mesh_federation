@@ -17,6 +17,7 @@ class NginxConfigService {
         private NodeMapper $nodeMapper,
         private LinkMapper $linkMapper,
         private TopologyService $topology,
+        private ?CryptoService $crypto = null,
     ) {}
 
     /**
@@ -139,7 +140,15 @@ class NginxConfigService {
             $lines[] = sprintf('    proxy_pass %s/;', $upTarget);
             if (($t['scheme'] ?? 'http') === 'https') {
                 $lines[] = '    proxy_ssl_server_name on;';
-                $lines[] = '    proxy_ssl_verify off;';
+                $caPath = $this->topology->getProxySslCaPath();
+                $insecure = $this->crypto !== null && $this->crypto->isAllowInsecureTls();
+                if ($caPath !== '' && !$insecure && preg_match('#^/[a-zA-Z0-9/_.\-]+$#', $caPath)) {
+                    $lines[] = '    proxy_ssl_verify on;';
+                    $lines[] = '    proxy_ssl_trusted_certificate ' . $caPath . ';';
+                    $lines[] = '    proxy_ssl_verify_depth 2;';
+                } else {
+                    $lines[] = '    proxy_ssl_verify off;';
+                }
             }
             $lines[] = '    proxy_http_version 1.1;';
             $lines[] = '    proxy_set_header Upgrade $http_upgrade;';

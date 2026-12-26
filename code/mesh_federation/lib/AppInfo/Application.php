@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace OCA\MeshFederation\AppInfo;
 
 use OCA\Files\Event\LoadAdditionalScriptsEvent;
+use OCA\MeshFederation\Listener\GroupMembershipListener;
 use OCA\MeshFederation\Listener\LoadAdditionalScriptsListener;
 use OCA\MeshFederation\Listener\NextcloudFileListener;
 use OCA\MeshFederation\Listener\NextcloudShareListener;
@@ -17,7 +18,10 @@ use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
 use OCP\AppFramework\Bootstrap\IRegistrationContext;
 use OCP\Files\Events\Node\BeforeNodeDeletedEvent;
+use OCP\Files\Events\Node\NodeCreatedEvent;
 use OCP\Files\Events\Node\NodeWrittenEvent;
+use OCP\Group\Events\UserAddedEvent;
+use OCP\Group\Events\UserRemovedEvent;
 use OCP\IGroupManager;
 use OCP\INavigationManager;
 use OCP\IURLGenerator;
@@ -52,6 +56,18 @@ class Application extends App implements IBootstrap {
         $context->registerEventListener(
             NodeWrittenEvent::class,
             NextcloudFileListener::class
+        );
+        $context->registerEventListener(
+            NodeCreatedEvent::class,
+            NextcloudFileListener::class
+        );
+        $context->registerEventListener(
+            UserAddedEvent::class,
+            GroupMembershipListener::class
+        );
+        $context->registerEventListener(
+            UserRemovedEvent::class,
+            GroupMembershipListener::class
         );
     }
 

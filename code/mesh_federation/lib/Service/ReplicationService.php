@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\MeshFederation\Service;
 
+use OCA\MeshFederation\AppInfo\Application;
 use OCA\MeshFederation\Db\AuditLogMapper;
 use OCA\MeshFederation\Db\NodeMapper;
 use OCA\MeshFederation\Db\Resource;
@@ -20,9 +21,11 @@ use OCA\MeshFederation\Db\SyncQueueItem;
 use OCA\MeshFederation\Db\SyncQueueMapper;
 use OCP\Constants;
 use OCP\Files\File;
+use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\IGroupManager;
 use OCP\IUserManager;
+use OCP\Lock\ILockingProvider;
 use OCP\Share\IManager as ShareManager;
 use OCP\Share\IShare;
 use Psr\Log\LoggerInterface;
@@ -30,7 +33,10 @@ use RuntimeException;
 
 class ReplicationService {
     public const INLINE_TRANSFER_LIMIT_BYTES = 4194304; // 4 MiB; larger files stream directly via pull
+    public const ASYNC_HASH_THRESHOLD_BYTES = 16777216; // 16 MiB; hash in background instead of blocking WebDAV PUT
+    public const MAX_RETRY_WARNING_ATTEMPTS = 20;
     private const PULL_PREFIX = '__PULL__:';
+    private const HASH_PREFIX = '__HASH__:';
 
     private static bool $syncingLocalShares = false;
     private static int $suppressWriteDepth = 0;
@@ -75,6 +81,8 @@ class ReplicationService {
         private ShareManager $shareManager,
         private IUserManager $userManager,
         private LoggerInterface $logger,
+        private ?ILockingProvider $lockingProvider = null,
+        private ?IConfig $config = null,
     ) {}
 
     /**
@@ -146,6 +154,7 @@ class ReplicationService {
         string $principalId,
         int $permissions = Share::PERM_READ | Share::PERM_WRITE,
         int $peerPriority = 100,
+        int $expiresAt = 0,
     ): array {
         $localNode = $this->topology->getLocalNode();
         $resource = $this->resourceMapper->findByUid($resourceUid);
@@ -171,6 +180,7 @@ class ReplicationService {
 
         $createdShare = null;
         $updatedShareOldPerms = null;
+        $updatedShareOldExpires = null;
         $createdPeer = null;
         $existingShare = $this->shareMapper->findExact($resourceUid, $targetNodeUid, $principalType, $principalId);
         if ($existingShare === null) {
@@ -180,11 +190,14 @@ class ReplicationService {
             $share->setPrincipalType($principalType);
             $share->setPrincipalId($principalId);
             $share->setPermissions($permissions);
+            $share->setExpiresAt(max(0, $expiresAt));
             $share->setCreatedAt(time());
             $createdShare = $this->shareMapper->insert($share);
         } else {
             $updatedShareOldPerms = $existingShare->getPermissions();
+            $updatedShareOldExpires = (int)($existingShare->getExpiresAt() ?? 0);
             $existingShare->setPermissions($permissions);
+            $existingShare->setExpiresAt(max(0, $expiresAt));
             $this->shareMapper->update($existingShare);
         }
 
@@ -236,6 +249,7 @@ class ReplicationService {
                 $this->shareMapper->delete($createdShare);
             } elseif ($existingShare !== null && $updatedShareOldPerms !== null) {
                 $existingShare->setPermissions($updatedShareOldPerms);
+                $existingShare->setExpiresAt((int)($updatedShareOldExpires ?? 0));
                 $this->shareMapper->update($existingShare);
             }
             if ($createdPeer !== null) {
@@ -352,6 +366,7 @@ class ReplicationService {
                         (string)$res->getContentHash(),
                         (string)$resData['active_master_uid'],
                         (string)($resData['session_nonce'] ?? ''),
+                        (int)($payload['file_size'] ?? 0),
                     );
                 }
             } else {
@@ -388,6 +403,7 @@ class ReplicationService {
                 }
                 $existingShare = $this->shareMapper->findExact($resourceUid, $tNode, $pType, $pId);
                 $perms = (int)($s['permissions'] ?? (Share::PERM_READ | Share::PERM_WRITE));
+                $expAt = max(0, (int)($s['expires_at'] ?? 0));
                 if ($existingShare === null) {
                     $sh = new Share();
                     $sh->setResourceUid($resourceUid);
@@ -395,10 +411,12 @@ class ReplicationService {
                     $sh->setPrincipalType($pType);
                     $sh->setPrincipalId($pId);
                     $sh->setPermissions($perms);
+                    $sh->setExpiresAt($expAt);
                     $sh->setCreatedAt(time());
                     $this->shareMapper->insert($sh);
-                } elseif ($existingShare->getPermissions() !== $perms) {
+                } elseif ($existingShare->getPermissions() !== $perms || (int)($existingShare->getExpiresAt() ?? 0) !== $expAt) {
                     $existingShare->setPermissions($perms);
+                    $existingShare->setExpiresAt($expAt);
                     $this->shareMapper->update($existingShare);
                 }
             }
@@ -466,6 +484,15 @@ class ReplicationService {
         $stats = ['sent' => 0, 'failed' => 0];
 
         foreach ($due as $item) {
+            $lockKey = 'mesh_federation/sync/' . hash('sha256', $item->getResourceUid() . ':' . $item->getTargetNodeUid());
+            if ($this->lockingProvider !== null) {
+                try {
+                    $this->lockingProvider->acquireLock($lockKey, ILockingProvider::LOCK_EXCLUSIVE);
+                } catch (\Throwable) {
+                    // Another worker is already processing this item
+                    continue;
+                }
+            }
             try {
                 $resource = $this->resourceMapper->findByUid($item->getResourceUid());
                 if ($resource === null) {
@@ -474,6 +501,11 @@ class ReplicationService {
                 }
 
                 $lastErr = (string)$item->getLastError();
+                if (str_starts_with($lastErr, self::HASH_PREFIX)) {
+                    $this->executeQueuedHashItem($item, $resource);
+                    $stats['sent']++;
+                    continue;
+                }
                 if (str_starts_with($lastErr, self::PULL_PREFIX)) {
                     $pullMeta = json_decode(substr($lastErr, strlen(self::PULL_PREFIX)), true);
                     if (!is_array($pullMeta) || empty($pullMeta['from'])) {
@@ -557,7 +589,21 @@ class ReplicationService {
                 $item->setNextRetryAt(time() + $delay);
                 $item->setLastError($e->getMessage());
                 $this->syncQueueMapper->update($item);
+                if ($attempts === self::MAX_RETRY_WARNING_ATTEMPTS) {
+                    $this->auditLog->append($item->getResourceUid(), 'sync_retry_threshold_reached', $item->getTargetNodeUid(), 'system', [
+                        'attempts' => $attempts,
+                        'error' => $e->getMessage(),
+                    ]);
+                }
                 $stats['failed']++;
+            } finally {
+                if ($this->lockingProvider !== null) {
+                    try {
+                        $this->lockingProvider->releaseLock($lockKey, ILockingProvider::LOCK_EXCLUSIVE);
+                    } catch (\Throwable) {
+                        // Ignore release errors
+                    }
+                }
             }
         }
 
@@ -613,6 +659,7 @@ class ReplicationService {
                     $incomingHash,
                     $incomingMaster,
                     (string)($payload['session_nonce'] ?? ''),
+                    (int)($payload['file_size'] ?? 0),
                 );
                 if ($resource->getState() === Resource::STATE_SYNCED || $resource->getState() === Resource::STATE_READONLY) {
                     $resource->setState(Resource::STATE_SYNCING);
@@ -717,12 +764,36 @@ class ReplicationService {
             return false;
         }
 
-        $newHash = (string)$file->hash('sha256');
-        if ($newHash === '' || hash_equals($resource->getContentHash(), $newHash)) {
+        $fileSize = (int)$file->getSize();
+        $fileMtime = (int)$file->getMTime();
+        $resourceUid = $resource->getResourceUid();
+        $sigKey = 'file_sig_' . $resourceUid;
+        $sigVal = $fileSize . ':' . $fileMtime;
+        if ($this->config !== null && $this->config->getAppValue(Application::APP_ID, $sigKey, '') === $sigVal) {
             return false;
         }
 
-        $resourceUid = $resource->getResourceUid();
+        if ($fileSize > self::ASYNC_HASH_THRESHOLD_BYTES) {
+            $localNodeUid = $localNode->getNodeUid();
+            $this->upsertHashQueueItem($resourceUid, $localNodeUid, $resource->getEpoch(), $resource->getRevision());
+            $resource->setState(Resource::STATE_SYNCING);
+            $resource->setUpdatedAt(time());
+            $this->resourceMapper->update($resource);
+            if ($this->config !== null) {
+                $this->config->setAppValue(Application::APP_ID, $sigKey, $sigVal);
+            }
+            $this->scheduleQueueDrainShutdown();
+            return true;
+        }
+
+        $newHash = (string)$file->hash('sha256');
+        if ($newHash === '' || hash_equals($resource->getContentHash(), $newHash)) {
+            if ($this->config !== null) {
+                $this->config->setAppValue(Application::APP_ID, $sigKey, $sigVal);
+            }
+            return false;
+        }
+
         $resource->setLocalFileId((int)$file->getId());
         $resource->setLocalPath($this->storage->getRelativePathForUser($resource->getOwnerUser(), $file));
         $resource->setFileName($file->getName());
@@ -732,15 +803,24 @@ class ReplicationService {
         $resource->setState(Resource::STATE_SYNCED);
         $resource->setUpdatedAt(time());
         $this->resourceMapper->update($resource);
+        if ($this->config !== null) {
+            $this->config->setAppValue(Application::APP_ID, $sigKey, $sigVal);
+        }
 
         $this->auditLog->append($resourceUid, 'local_file_updated', $localNode->getNodeUid(), $resource->getOwnerUser(), [
             'epoch' => $resource->getEpoch(),
             'revision' => $resource->getRevision(),
             'hash' => $newHash,
-            'size' => (int)$file->getSize(),
+            'size' => $fileSize,
         ]);
 
         $this->enqueueReplicationToPeers($resource);
+        $this->scheduleQueueDrainShutdown();
+
+        return true;
+    }
+
+    private function scheduleQueueDrainShutdown(): void {
         $replication = $this;
         register_shutdown_function(static function () use ($replication): void {
             if (function_exists('fastcgi_finish_request')) {
@@ -754,8 +834,60 @@ class ReplicationService {
                 // Retry continues via SyncQueueJob
             }
         });
+    }
 
-        return true;
+    private function upsertHashQueueItem(string $resourceUid, string $localNodeUid, int $epoch, int $revision): void {
+        $existing = $this->syncQueueMapper->findByTarget($resourceUid, $localNodeUid);
+        $meta = self::HASH_PREFIX . json_encode(['epoch' => $epoch, 'revision' => $revision]);
+        if ($existing === null) {
+            $item = new SyncQueueItem();
+            $item->setResourceUid($resourceUid);
+            $item->setTargetNodeUid($localNodeUid);
+            $item->setEpoch($epoch);
+            $item->setRevision($revision);
+            $item->setAttempts(0);
+            $item->setNextRetryAt(time());
+            $item->setLastError($meta);
+            $this->syncQueueMapper->insert($item);
+        } else {
+            $existing->setEpoch($epoch);
+            $existing->setRevision($revision);
+            $existing->setAttempts(0);
+            $existing->setNextRetryAt(time());
+            $existing->setLastError($meta);
+            $this->syncQueueMapper->update($existing);
+        }
+    }
+
+    private function executeQueuedHashItem(SyncQueueItem $item, Resource $resource): void {
+        @set_time_limit(0);
+        $localNode = $this->topology->getLocalNode();
+        $meta = $this->storage->getFileMetaForUser($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
+        $newHash = (string)($meta['sha256'] ?? '');
+        if ($newHash !== '' && !hash_equals($resource->getContentHash(), $newHash)) {
+            $resource->setLocalFileId((int)$meta['file_id']);
+            $resource->setLocalPath((string)$meta['path']);
+            $resource->setFileName((string)$meta['name']);
+            $resource->setMimeType((string)$meta['mime_type']);
+            $resource->setRevision($resource->getRevision() + 1);
+            $resource->setContentHash($newHash);
+            $resource->setState(Resource::STATE_SYNCED);
+            $resource->setUpdatedAt(time());
+            $this->resourceMapper->update($resource);
+            $this->auditLog->append($resource->getResourceUid(), 'local_file_updated', $localNode->getNodeUid(), $resource->getOwnerUser(), [
+                'epoch' => $resource->getEpoch(),
+                'revision' => $resource->getRevision(),
+                'hash' => $newHash,
+                'size' => (int)$meta['size'],
+                'async_hash' => true,
+            ]);
+            $this->enqueueReplicationToPeers($resource);
+        } elseif ($resource->getState() === Resource::STATE_SYNCING) {
+            $resource->setState(Resource::STATE_SYNCED);
+            $resource->setUpdatedAt(time());
+            $this->resourceMapper->update($resource);
+        }
+        $this->syncQueueMapper->delete($item);
     }
 
     private function upsertPullQueueItem(
@@ -767,6 +899,7 @@ class ReplicationService {
         string $hash,
         string $masterUid,
         string $sessionNonce,
+        int $fileSize = 0,
     ): void {
         $meta = self::PULL_PREFIX . json_encode([
             'from' => $fromNodeUid,
@@ -775,6 +908,7 @@ class ReplicationService {
             'hash' => $hash,
             'master' => $masterUid,
             'nonce' => $sessionNonce,
+            'file_size' => $fileSize,
         ], JSON_UNESCAPED_SLASHES);
 
         $existing = $this->syncQueueMapper->findByTarget($resourceUid, $localNodeUid);
@@ -813,7 +947,8 @@ class ReplicationService {
         $incomingMaster = (string)($pullMeta['master'] ?? $sourceNode->getNodeUid());
         $sessionNonce = (string)($pullMeta['nonce'] ?? '');
 
-        $tmpPath = $this->s2sClient->downloadToTempFile($sourceNode, '/s2s/v1/resources/' . $resourceUid . '/pull', 3600);
+        $expectedSize = (int)($pullMeta['file_size'] ?? 0);
+        $tmpPath = $this->s2sClient->downloadToTempFile($sourceNode, '/s2s/v1/resources/' . $resourceUid . '/pull', 3600, $expectedSize);
         try {
             $actualHash = hash_file('sha256', $tmpPath);
             if ($actualHash === false) {
@@ -1225,11 +1360,219 @@ class ReplicationService {
         }
 
         $this->resourceMapper->delete($resource);
+        if ($this->config !== null) {
+            $this->config->deleteAppValue(Application::APP_ID, 'file_sig_' . $resourceUid);
+        }
         $this->auditLog->append($resourceUid, 'resource_deleted', $localNode->getNodeUid(), $actorUser, [
             'file_name' => $resource->getFileName(),
         ]);
 
         return ['deleted' => true, 'resource_uid' => $resourceUid];
+    }
+
+    /**
+     * Remove expired shares across all resources and propagate unshare to peers.
+     */
+    public function removeExpiredShares(): int {
+        $expired = $this->shareMapper->findExpired(time());
+        $count = 0;
+        foreach ($expired as $sh) {
+            try {
+                $this->unshareResource(
+                    $sh->getResourceUid(),
+                    'system-expiry',
+                    $sh->getTargetNodeUid(),
+                    $sh->getPrincipalType(),
+                    $sh->getPrincipalId(),
+                    true
+                );
+                $count++;
+            } catch (\Throwable) {
+                // Best-effort cleanup
+            }
+        }
+        return $count;
+    }
+
+    /**
+     * Sync only local resources that contain a share matching the specified group ID.
+     */
+    public function syncLocalSharesForGroup(string $groupId): void {
+        try {
+            $localNode = $this->topology->getLocalNode();
+        } catch (\Throwable) {
+            return;
+        }
+        $localUid = $localNode->getNodeUid();
+        $groupLower = mb_strtolower(trim($groupId), 'UTF-8');
+        foreach ($this->resourceMapper->findAll() as $res) {
+            $shares = $this->shareMapper->findByResource($res->getResourceUid());
+            $matches = false;
+            foreach ($shares as $s) {
+                if ($s->getTargetNodeUid() === $localUid
+                    && $s->getPrincipalType() === 'group'
+                    && mb_strtolower($s->getPrincipalId(), 'UTF-8') === $groupLower) {
+                    $matches = true;
+                    break;
+                }
+            }
+            if ($matches) {
+                $sharesArr = array_map(static fn (Share $s): array => $s->toArray(), $shares);
+                $this->syncLocalNextcloudShares($res, $sharesArr, $localUid);
+            }
+        }
+    }
+
+    /**
+     * Reset retry timers for a resource's queued sync tasks (or re-enqueue missing peers) and dispatch immediately.
+     */
+    public function retryResourceSync(string $resourceUid): array {
+        $resource = $this->resourceMapper->findByUid($resourceUid);
+        if ($resource === null) {
+            throw new RuntimeException('Resource not found: ' . $resourceUid);
+        }
+        $items = $this->syncQueueMapper->findByResource($resourceUid);
+        $now = time();
+        if (empty($items)) {
+            $localNode = $this->topology->getLocalNode();
+            if ($resource->getActiveMasterUid() === $localNode->getNodeUid()) {
+                $this->enqueueReplicationToPeers($resource);
+            }
+        } else {
+            foreach ($items as $item) {
+                $item->setAttempts(0);
+                $item->setNextRetryAt($now);
+                $this->syncQueueMapper->update($item);
+            }
+        }
+        $stats = $this->processReplicationQueue(20);
+        return ['retried' => true, 'stats' => $stats];
+    }
+
+    /**
+     * @return array<string, array<int, array<string, mixed>>>
+     */
+    public function getSyncQueueByResource(): array {
+        $out = [];
+        foreach ($this->syncQueueMapper->findAll() as $item) {
+            $out[$item->getResourceUid()][] = $item->toArray();
+        }
+        return $out;
+    }
+
+    /**
+     * Return metadata about the latest conflict copy recorded for a resource.
+     */
+    public function getConflictInfo(string $resourceUid): array {
+        $resource = $this->resourceMapper->findByUid($resourceUid);
+        if ($resource === null) {
+            throw new RuntimeException('Resource not found: ' . $resourceUid);
+        }
+        $conflictPath = '';
+        $conflictMeta = null;
+        foreach ($this->auditLog->findByResource($resourceUid, 50) as $entry) {
+            if (in_array($entry->getEventType(), ['split_brain_conflict_detected', 'conflict_with_autonomous'], true)) {
+                $details = json_decode((string)$entry->getDetailsJson(), true);
+                if (is_array($details) && !empty($details['conflict_path'])) {
+                    $conflictPath = (string)$details['conflict_path'];
+                    $conflictMeta = [
+                        'event_type' => $entry->getEventType(),
+                        'actor_node_uid' => $entry->getActorNodeUid(),
+                        'created_at' => $entry->getCreatedAt(),
+                        'details' => $details,
+                    ];
+                    break;
+                }
+            }
+        }
+
+        $localInfo = null;
+        try {
+            $m = $this->storage->getFileMetaForUser($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
+            $localInfo = ['path' => $m['path'], 'size' => $m['size'], 'sha256' => $m['sha256']];
+        } catch (\Throwable) {
+            // Ignored
+        }
+        $conflictFileInfo = null;
+        if ($conflictPath !== '') {
+            try {
+                $cm = $this->storage->getFileMetaForUser($resource->getOwnerUser(), $conflictPath);
+                $conflictFileInfo = ['path' => $cm['path'], 'size' => $cm['size'], 'sha256' => $cm['sha256']];
+            } catch (\Throwable) {
+                // Conflict file may have been removed manually
+            }
+        }
+
+        return [
+            'resource' => $resource->toArray(),
+            'local_file' => $localInfo,
+            'conflict_path' => $conflictPath,
+            'conflict_file' => $conflictFileInfo,
+            'conflict_event' => $conflictMeta,
+        ];
+    }
+
+    /**
+     * Resolve a STATE_CONFLICT resource: keep_local | accept_conflict | dismiss.
+     */
+    public function resolveConflict(string $resourceUid, string $action, string $actorUser): array {
+        $action = strtolower(trim($action));
+        if (!in_array($action, ['keep_local', 'accept_conflict', 'dismiss'], true)) {
+            throw new RuntimeException('Invalid conflict resolution action: ' . $action);
+        }
+        $info = $this->getConflictInfo($resourceUid);
+        $resource = $this->resourceMapper->findByUid($resourceUid);
+        if ($resource === null) {
+            throw new RuntimeException('Resource not found: ' . $resourceUid);
+        }
+        $localNode = $this->topology->getLocalNode();
+        $conflictPath = (string)($info['conflict_path'] ?? '');
+
+        if ($action === 'accept_conflict') {
+            if ($conflictPath === '' || $info['conflict_file'] === null) {
+                throw new RuntimeException('Conflict copy file is missing and cannot be accepted.');
+            }
+            $written = self::runWithWriteEventsSuppressed(
+                fn () => $this->storage->copyFileToUserPath(
+                    $resource->getOwnerUser(),
+                    $conflictPath,
+                    0,
+                    $resource->getOwnerUser(),
+                    $resource->getLocalPath()
+                )
+            );
+            $resource->setLocalFileId((int)$written['file_id']);
+            $resource->setContentHash((string)$written['sha256']);
+            $resource->setRevision($resource->getRevision() + 1);
+            $resource->setSessionNonce(bin2hex(random_bytes(8)));
+            $resource->setState(Resource::STATE_SYNCED);
+            $resource->setUpdatedAt(time());
+            $this->resourceMapper->update($resource);
+            $this->storage->deleteFileForUser($resource->getOwnerUser(), $conflictPath);
+            $this->enqueueReplicationToPeers($resource);
+        } elseif ($action === 'keep_local') {
+            $resource->setRevision($resource->getRevision() + 1);
+            $resource->setSessionNonce(bin2hex(random_bytes(8)));
+            $resource->setState(Resource::STATE_SYNCED);
+            $resource->setUpdatedAt(time());
+            $this->resourceMapper->update($resource);
+            if ($conflictPath !== '') {
+                $this->storage->deleteFileForUser($resource->getOwnerUser(), $conflictPath);
+            }
+            $this->enqueueReplicationToPeers($resource);
+        } else {
+            $resource->setState(Resource::STATE_SYNCED);
+            $resource->setUpdatedAt(time());
+            $this->resourceMapper->update($resource);
+        }
+
+        $this->auditLog->append($resourceUid, 'conflict_resolved', $localNode->getNodeUid(), $actorUser, [
+            'action' => $action,
+            'conflict_path' => $conflictPath,
+            'revision' => $resource->getRevision(),
+        ]);
+
+        return ['resolved' => true, 'action' => $action, 'resource' => $resource->toArray()];
     }
 
     /**
@@ -1277,9 +1620,14 @@ class ReplicationService {
         }
 
         $targetRelPath = '/Federation/' . basename($res->getFileName());
+        $now = time();
         $effectivePermsByUser = [];
         foreach ($shares as $s) {
             if (($s['target_node_uid'] ?? '') !== $localNodeUid) {
+                continue;
+            }
+            $expAt = (int)($s['expires_at'] ?? 0);
+            if ($expAt > 0 && $expAt < $now) {
                 continue;
             }
             $pType = (string)($s['principal_type'] ?? 'user');
@@ -1379,8 +1727,13 @@ class ReplicationService {
 
             $stillGrantedUsers = [];
             if ($localNodeUid !== '') {
+                $now = time();
                 foreach ($remainingShares as $s) {
                     if (($s['target_node_uid'] ?? '') !== $localNodeUid) {
+                        continue;
+                    }
+                    $expAt = (int)($s['expires_at'] ?? 0);
+                    if ($expAt > 0 && $expAt < $now) {
                         continue;
                     }
                     $rType = (string)($s['principal_type'] ?? 'user');

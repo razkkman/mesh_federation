@@ -53,4 +53,26 @@ class SyncQueueMapper extends QBMapper {
             ->where($qb->expr()->eq('target_node_uid', $qb->createNamedParameter($nodeUid)));
         return $qb->executeStatement();
     }
+
+    /**
+     * @return SyncQueueItem[]
+     */
+    public function findAll(): array {
+        $qb = $this->db->getQueryBuilder();
+        $qb->select('*')
+            ->from($this->getTableName())
+            ->orderBy('next_retry_at', 'ASC');
+        return $this->findEntities($qb);
+    }
+
+    /**
+     * @return SyncQueueItem[]
+     */
+    public function findByResource(string $resourceUid): array {
+        $qb = $this->db->getQueryBuilder();
+        $qb->select('*')
+            ->from($this->getTableName())
+            ->where($qb->expr()->eq('resource_uid', $qb->createNamedParameter($resourceUid)));
+        return $this->findEntities($qb);
+    }
 }

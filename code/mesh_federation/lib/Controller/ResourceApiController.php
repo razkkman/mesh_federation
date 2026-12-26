@@ -18,6 +18,7 @@ use OCA\MeshFederation\Db\ResourcePeerMapper;
 use OCA\MeshFederation\Db\Share;
 use OCA\MeshFederation\Db\ShareMapper;
 use OCA\MeshFederation\Service\FailoverService;
+use OCA\MeshFederation\Service\FolderSyncService;
 use OCA\MeshFederation\Service\OnlyofficeService;
 use OCA\MeshFederation\Service\ReplicationService;
 use OCA\MeshFederation\Service\StorageService;
@@ -46,6 +47,7 @@ class ResourceApiController extends Controller {
         private ResourcePeerMapper $peerMapper,
         private ShareMapper $shareMapper,
         private AuditLogMapper $auditLog,
+        private FolderSyncService $folderSync,
     ) {
         parent::__construct(Application::APP_ID, $request);
     }
@@ -58,9 +60,16 @@ class ResourceApiController extends Controller {
         $userId = $user->getUID();
         $groupIds = $this->groupManager->getUserGroupIds($user);
         $localNode = $this->topology->getLocalNode();
+        $q = mb_strtolower(trim((string)$this->request->getParam('q', '')), 'UTF-8');
+        $limit = (int)$this->request->getParam('limit', 0);
+        $offset = max(0, (int)$this->request->getParam('offset', 0));
+        $syncByRes = $this->replication->getSyncQueueByResource();
 
         $out = [];
         foreach ($this->resourceMapper->findAll() as $res) {
+            if ($q !== '' && !str_contains(mb_strtolower($res->getFileName() . ' ' . $res->getLocalPath(), 'UTF-8'), $q)) {
+                continue;
+            }
             $perms = $this->onlyoffice->resolveUserPermissions($res, $localNode->getNodeUid(), $userId, $groupIds);
             if ($perms === 0) {
                 continue;
@@ -70,10 +79,16 @@ class ResourceApiController extends Controller {
             $row['permissions'] = $perms;
             $row['peers'] = array_map(static fn (ResourcePeer $p) => $p->toArray(), $this->peerMapper->findByResource($res->getResourceUid()));
             $row['shares'] = array_map(static fn (Share $s) => $s->toArray(), $this->shareMapper->findByResource($res->getResourceUid()));
+            $row['sync_queue'] = $syncByRes[$res->getResourceUid()] ?? [];
             $out[] = $row;
         }
 
-        return new DataResponse(['resources' => $out]);
+        $total = count($out);
+        if ($limit > 0) {
+            $out = array_slice($out, $offset, $limit);
+        }
+
+        return new DataResponse(['resources' => $out, 'total' => $total]);
     }
 
     public function listLocalFiles(): DataResponse {
@@ -117,6 +132,7 @@ class ResourceApiController extends Controller {
         $principalId = trim((string)$this->request->getParam('principal_id', ''));
         $permissions = (int)$this->request->getParam('permissions', Share::PERM_READ | Share::PERM_WRITE);
         $priority = (int)$this->request->getParam('priority', 100);
+        $expiresAt = max(0, (int)$this->request->getParam('expires_at', 0));
 
         if ($targetNodeUid === '' || $principalId === '') {
             return new DataResponse(['error' => 'target_node_uid and principal_id are required'], Http::STATUS_BAD_REQUEST);
@@ -130,7 +146,8 @@ class ResourceApiController extends Controller {
                 $principalType,
                 $principalId,
                 $permissions,
-                $priority
+                $priority,
+                $expiresAt
             );
             return new DataResponse(['shared' => true, 'remote' => $resp]);
         } catch (\Throwable $e) {
@@ -177,12 +194,14 @@ class ResourceApiController extends Controller {
             return new DataResponse(['error' => 'Unauthorized'], Http::STATUS_UNAUTHORIZED);
         }
         $groupIds = $this->groupManager->getUserGroupIds($user);
+        $lang = (string)$this->request->getParam('lang', 'en');
         try {
             $session = $this->onlyoffice->resolveSessionForUser(
                 $resourceUid,
                 $user->getUID(),
                 $user->getDisplayName(),
-                $groupIds
+                $groupIds,
+                $lang
             );
             return new DataResponse($session);
         } catch (\Throwable $e) {
@@ -212,7 +231,8 @@ class ResourceApiController extends Controller {
         }
 
         @set_time_limit(0);
-        return $this->storage->buildDownloadResponse($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
+        $range = (string)$this->request->getHeader('Range');
+        return $this->storage->buildDownloadResponse($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId(), $range);
     }
 
     #[NoAdminRequired]
@@ -224,6 +244,7 @@ class ResourceApiController extends Controller {
         $userId = $user->getUID();
         $groupIds = $this->groupManager->getUserGroupIds($user);
         $localNode = $this->topology->getLocalNode();
+        $permByRes = $this->buildUserPermissionsMap($localNode->getNodeUid(), $userId, $groupIds);
 
         $byFileId = [];
         $byPath = [];
@@ -231,10 +252,10 @@ class ResourceApiController extends Controller {
             if (!OnlyofficeService::isOnlyofficeSupported($res->getFileName())) {
                 continue;
             }
-            if ($this->onlyoffice->resolveUserPermissions($res, $localNode->getNodeUid(), $userId, $groupIds) === 0) {
+            $uid = $res->getResourceUid();
+            if ($res->getOwnerUser() !== $userId && ($permByRes[$uid] ?? 0) === 0) {
                 continue;
             }
-            $uid = $res->getResourceUid();
             if ($res->getLocalFileId() > 0) {
                 $byFileId[(string)$res->getLocalFileId()] = $uid;
             }
@@ -262,6 +283,7 @@ class ResourceApiController extends Controller {
         $userId = $user->getUID();
         $groupIds = $this->groupManager->getUserGroupIds($user);
         $localNode = $this->topology->getLocalNode();
+        $permByRes = $this->buildUserPermissionsMap($localNode->getNodeUid(), $userId, $groupIds);
 
         $fileId = (int)$this->request->getParam('file_id', 0);
         $path = '/' . ltrim((string)$this->request->getParam('path', ''), '/');
@@ -271,7 +293,7 @@ class ResourceApiController extends Controller {
             if (
                 $res !== null
                 && OnlyofficeService::isOnlyofficeSupported($res->getFileName())
-                && $this->onlyoffice->resolveUserPermissions($res, $localNode->getNodeUid(), $userId, $groupIds) > 0
+                && ($res->getOwnerUser() === $userId || ($permByRes[$res->getResourceUid()] ?? 0) > 0)
             ) {
                 return new DataResponse(['federated' => true, 'resource_uid' => $res->getResourceUid()]);
             }
@@ -283,7 +305,7 @@ class ResourceApiController extends Controller {
             if (!OnlyofficeService::isOnlyofficeSupported($res->getFileName())) {
                 continue;
             }
-            if ($this->onlyoffice->resolveUserPermissions($res, $localNode->getNodeUid(), $userId, $groupIds) === 0) {
+            if ($res->getOwnerUser() !== $userId && ($permByRes[$res->getResourceUid()] ?? 0) === 0) {
                 continue;
             }
             $resLocal = '/' . ltrim($res->getLocalPath(), '/');
@@ -300,6 +322,29 @@ class ResourceApiController extends Controller {
         }
 
         return new DataResponse(['federated' => false]);
+    }
+
+    /**
+     * Batch-compute effective permission bitmasks per resource_uid for a local user (avoids N+1 DB queries).
+     *
+     * @return array<string, int>
+     */
+    private function buildUserPermissionsMap(string $localNodeUid, string $userId, array $groupIds): array {
+        $now = time();
+        $groupSet = array_flip($groupIds);
+        $map = [];
+        foreach ($this->shareMapper->findByTargetNode($localNodeUid) as $s) {
+            if ($s->isExpired($now)) {
+                continue;
+            }
+            $pType = $s->getPrincipalType();
+            $pId = $s->getPrincipalId();
+            if (($pType === 'user' && $pId === $userId) || ($pType === 'group' && isset($groupSet[$pId]))) {
+                $uid = $s->getResourceUid();
+                $map[$uid] = ($map[$uid] ?? 0) | $s->getPermissions();
+            }
+        }
+        return $map;
     }
 
     public function triggerForceSave(string $resourceUid): DataResponse {
@@ -347,11 +392,97 @@ class ResourceApiController extends Controller {
     }
 
     public function getAuditLog(string $resourceUid): DataResponse {
+        $limit = max(1, min(500, (int)$this->request->getParam('limit', 100)));
         $entries = array_map(
             static fn (AuditEntry $e) => $e->toArray(),
-            $this->auditLog->findByResource($resourceUid, 50)
+            $this->auditLog->findByResource($resourceUid, $limit)
         );
         return new DataResponse(['audit' => $entries]);
+    }
+
+    public function handoffMaster(string $resourceUid): DataResponse {
+        $user = $this->userSession->getUser();
+        if ($user === null) {
+            return new DataResponse(['error' => 'Unauthorized'], Http::STATUS_UNAUTHORIZED);
+        }
+        $targetNodeUid = trim((string)$this->request->getParam('target_node_uid', ''));
+        if ($targetNodeUid === '') {
+            return new DataResponse(['error' => 'target_node_uid is required'], Http::STATUS_BAD_REQUEST);
+        }
+        try {
+            return new DataResponse($this->failover->handoffMaster($resourceUid, $targetNodeUid, $user->getUID()));
+        } catch (\Throwable $e) {
+            return new DataResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+        }
+    }
+
+    public function retryResourceSync(string $resourceUid): DataResponse {
+        try {
+            return new DataResponse($this->replication->retryResourceSync($resourceUid));
+        } catch (\Throwable $e) {
+            return new DataResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+        }
+    }
+
+    public function getConflictInfo(string $resourceUid): DataResponse {
+        try {
+            return new DataResponse($this->replication->getConflictInfo($resourceUid));
+        } catch (\Throwable $e) {
+            return new DataResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+        }
+    }
+
+    public function downloadConflict(string $resourceUid): StreamResponse|DataDownloadResponse|DataResponse {
+        try {
+            $info = $this->replication->getConflictInfo($resourceUid);
+            $conflictPath = (string)($info['conflict_path'] ?? '');
+            if ($conflictPath === '' || $info['conflict_file'] === null) {
+                return new DataResponse(['error' => 'Conflict copy not found'], Http::STATUS_NOT_FOUND);
+            }
+            $owner = (string)($info['resource']['owner_user'] ?? '');
+            return $this->storage->buildDownloadResponse($owner, $conflictPath, 0, (string)$this->request->getHeader('Range'));
+        } catch (\Throwable $e) {
+            return new DataResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+        }
+    }
+
+    public function resolveConflict(string $resourceUid): DataResponse {
+        $user = $this->userSession->getUser();
+        if ($user === null) {
+            return new DataResponse(['error' => 'Unauthorized'], Http::STATUS_UNAUTHORIZED);
+        }
+        $action = (string)$this->request->getParam('action', '');
+        try {
+            return new DataResponse($this->replication->resolveConflict($resourceUid, $action, $user->getUID()));
+        } catch (\Throwable $e) {
+            return new DataResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+        }
+    }
+
+    public function listFolders(): DataResponse {
+        return new DataResponse(['folders' => $this->folderSync->listFolders()]);
+    }
+
+    public function publishFolder(): DataResponse {
+        $user = $this->userSession->getUser();
+        if ($user === null) {
+            return new DataResponse(['error' => 'Unauthorized'], Http::STATUS_UNAUTHORIZED);
+        }
+        $path = trim((string)$this->request->getParam('path', ''));
+        $failoverMode = (string)$this->request->getParam('failover_mode', Resource::FAILOVER_QUORUM);
+        $targetShares = $this->request->getParam('target_shares', []);
+        if ($path === '' || !is_array($targetShares)) {
+            return new DataResponse(['error' => 'path and target_shares are required'], Http::STATUS_BAD_REQUEST);
+        }
+        try {
+            return new DataResponse($this->folderSync->publishFolder($user->getUID(), $path, $targetShares, $failoverMode));
+        } catch (\Throwable $e) {
+            return new DataResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+        }
+    }
+
+    public function deleteFolder(string $folderUid): DataResponse {
+        return new DataResponse($this->folderSync->deleteFolder($folderUid));
     }
 
     public function discoverPrincipals(): DataResponse {
@@ -360,8 +491,10 @@ class ResourceApiController extends Controller {
             return new DataResponse(['error' => 'Unauthorized'], Http::STATUS_UNAUTHORIZED);
         }
         $nodeUid = trim((string)$this->request->getParam('node_uid', ''));
+        $query = trim((string)$this->request->getParam('q', ''));
+        $limit = max(1, min(2000, (int)$this->request->getParam('limit', 500)));
         try {
-            return new DataResponse($this->topology->discoverPrincipalsForNode($nodeUid));
+            return new DataResponse($this->topology->discoverPrincipalsForNode($nodeUid, $query, $limit));
         } catch (\Throwable $e) {
             return new DataResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
         }

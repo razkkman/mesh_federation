@@ -43,4 +43,11 @@ class AuditLogMapper extends QBMapper {
         $entry->setCreatedAt(time());
         $this->insert($entry);
     }
+
+    public function pruneOlderThan(int $cutoffTimestamp): int {
+        $qb = $this->db->getQueryBuilder();
+        $qb->delete($this->getTableName())
+            ->where($qb->expr()->lt('created_at', $qb->createNamedParameter($cutoffTimestamp, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+        return $qb->executeStatement();
+    }
 }
