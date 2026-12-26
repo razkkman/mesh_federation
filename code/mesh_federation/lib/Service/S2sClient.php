@@ -76,7 +76,7 @@ class S2sClient {
 
         if ($status >= 400) {
             $errMsg = is_array($decoded) ? ($decoded['error'] ?? $rawBody) : $rawBody;
-            throw new RuntimeException(sprintf('S2S %s %s failed (%d): %s', $method, $url, $status, $errMsg));
+            throw new RuntimeException(sprintf('S2S %s %s failed (%d): %s', $method, $url, $status, $errMsg), $status);
         }
 
         return is_array($decoded) ? $decoded : ['raw' => $rawBody];
@@ -105,7 +105,7 @@ class S2sClient {
         ]);
 
         if ($response->getStatusCode() >= 400) {
-            throw new RuntimeException('Failed to pull binary from peer: HTTP ' . $response->getStatusCode());
+            throw new RuntimeException('Failed to pull binary from peer: HTTP ' . $response->getStatusCode(), $response->getStatusCode());
         }
 
         return $response->getBody();
@@ -140,7 +140,7 @@ class S2sClient {
                 'verify' => !$this->crypto->isAllowInsecureTls(),
             ]);
             if ($response->getStatusCode() >= 400) {
-                throw new RuntimeException('Failed to stream binary from peer: HTTP ' . $response->getStatusCode());
+                throw new RuntimeException('Failed to stream binary from peer: HTTP ' . $response->getStatusCode(), $response->getStatusCode());
             }
             return $tmpPath;
         } catch (\Throwable $e) {
@@ -170,7 +170,7 @@ class S2sClient {
         $decoded = json_decode($response->getBody(), true);
         if ($response->getStatusCode() >= 400) {
             $err = is_array($decoded) ? ($decoded['error'] ?? $response->getBody()) : $response->getBody();
-            throw new RuntimeException('Handshake failed: ' . $err);
+            throw new RuntimeException('Handshake failed: ' . $err, $response->getStatusCode());
         }
 
         return is_array($decoded) ? $decoded : [];

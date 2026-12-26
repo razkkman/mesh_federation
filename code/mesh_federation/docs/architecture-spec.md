@@ -25,8 +25,8 @@ Each federation site in production consists of **two separate virtual machines**
 
 ### 2.1. Per-Resource Authority (Document-Level Coordinator)
 In an arbitrary server graph, a single global "primary server" is not required. Each shared document/folder (`resource_uid`) tracks:
-- `origin_node_id` — the node that originally published the resource;
-- `active_master_node_id` — the node whose `DocumentServer` **currently** hosts the live real-time editing session for that document;
+- `origin_node_uid` — the node that originally published the resource;
+- `active_master_uid` — the node whose `DocumentServer` **currently** hosts the live real-time editing session for that document;
 - `epoch` — monotonically increasing ownership counter incremented on `Master` changes;
 - `revision` — monotonically increasing version counter within the current `epoch`;
 - `content_hash` — `SHA-256` digest of the file.
@@ -84,23 +84,24 @@ Each resource specifies a `failover_policy`:
 - When linking two nodes, admins exchange `node_id`, URL, and public keys (via a one-time/admin `bootstrap_token`).
 - Every S2S request is signed with:
   - Headers `X-MF-Node-Id`, `X-MF-Timestamp`, `X-MF-Nonce`, `X-MF-Signature` (Ed25519 signature over `METHOD + PATH + TIMESTAMP + NONCE + SHA256(BODY)`);
-  - Replay protection via a ±60s timestamp window and nonce tracking in Redis/DB.
+  - Replay protection via a ±120s timestamp window and nonce tracking in the `oc_mf_nonces` DB table.
 
 ---
 
 ## 4. Database Schema (PostgreSQL / Nextcloud Migrations)
 Table prefix: `oc_mf_*`:
-1. `mf_nodes`: `id`, `node_uid` (UUID), `display_name`, `base_url`, `ds_public_url`, `ds_internal_url`, `public_key`, `is_local`, `status`, `last_seen_at`, plus JWT/TLS settings.
-2. `mf_links`: `id`, `peer_node_uid`, `connection_mode` (`direct` | `proxy`), `allow_user_discovery` (bool), `allowed_groups_json`, `status`, `latency_ms`.
-3. `mf_resources`: `id`, `resource_uid` (UUID), `local_file_id`, `local_path`, `origin_node_uid`, `active_master_node_uid`, `epoch` (bigint), `revision` (bigint), `content_hash`, `failover_mode`, `state` (`synced` | `editing` | `readonly` | `conflict` | `autonomous`), `updated_at`.
-4. `mf_resource_participants`: `id`, `resource_uid`, `node_uid`, `priority` (int), `last_synced_epoch`, `last_synced_revision`, `last_synced_hash`, `last_sync_at`.
-5. `mf_shares`: `id`, `resource_uid`, `target_node_uid`, `principal_type` (`user` | `group`), `principal_id`, `permissions` (read/write/reshare/admin).
+1. `mf_nodes`: `id`, `node_uid` (UUID), `display_name`, `base_url`, `ds_public_url`, `ds_internal_url`, `public_key`, `is_local`, `status`, `last_seen_at`, `created_at` *(JWT and TLS settings are stored in `oc_appconfig`)*.
+2. `mf_links`: `id`, `peer_node_uid`, `connection_mode` (`direct` | `proxy`), `proxy_path_prefix`, `allow_discovery` (bool), `allowed_groups` (JSON text), `latency_ms`, `status`, `updated_at`.
+3. `mf_resources`: `id`, `resource_uid` (UUID), `owner_user`, `local_file_id`, `local_path`, `file_name`, `mime_type`, `origin_node_uid`, `active_master_uid`, `epoch` (bigint), `revision` (bigint), `session_nonce`, `content_hash`, `failover_mode`, `state` (`synced` | `editing` | `syncing` | `readonly` | `conflict` | `autonomous`), `updated_at`.
+4. `mf_res_peers`: `id`, `resource_uid`, `node_uid`, `priority` (int), `synced_epoch`, `synced_revision`, `synced_hash`, `last_sync_at`.
+5. `mf_shares`: `id`, `resource_uid`, `target_node_uid`, `principal_type` (`user` | `group`), `principal_id`, `permissions` (read/write/reshare/admin), `created_at`.
 6. `mf_sync_queue`: `id`, `resource_uid`, `target_node_uid`, `epoch`, `revision`, `attempts`, `next_retry_at`, `last_error`.
 7. `mf_audit_log`: `id`, `resource_uid`, `event_type`, `actor_node_uid`, `actor_user`, `details_json`, `created_at`.
+8. `mf_nonces`: `id`, `node_uid`, `nonce`, `expires_at` (unique index on `(node_uid, nonce)` for S2S replay protection).
 
 ---
 
-## 5. Implemented Stages in `/code` (Current as of `0.6.3`)
+## 5. Implemented Stages in `/code` (Current as of `0.6.4`)
 - **Stage 1:** Nextcloud app skeleton (`code/mesh_federation`) + local multi-node Docker testbed (`code/dev-cluster`: $N$ nodes of Nextcloud + PostgreSQL + Redis + OnlyOffice DS + Nginx) and VirtualBox provisioning script (`code/dev-cluster/vm/provision_vm.py`).
 - **Stage 2:** S2S cryptography (Ed25519), node and arbitrary link graph registry (`mf_nodes`, `mf_links`), CLI (`occ mesh:*`), Admin UI, and Nginx automation (`mf-nginx-apply`, `install-nginx-helper.sh`, `mf-elevate.py`, `occ mesh:nginx:apply`).
 - **Stage 3:** Federated resource registry (`mf_resources`), granular sharing with Nextcloud share sync (`NextcloudShareListener`), unshare & deletion sync (`BeforeNodeDeletedEvent`), and anti-rollback replication (`epoch`/`revision`/`sha256`).

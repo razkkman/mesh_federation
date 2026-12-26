@@ -86,12 +86,23 @@ def check_json_and_python() -> list[str]:
     return errors
 
 
+def check_bin_line_endings() -> list[str]:
+    errors: list[str] = []
+    bin_dir = APP_DIR / "bin"
+    if bin_dir.is_dir():
+        for script in bin_dir.iterdir():
+            if script.is_file() and b"\r\n" in script.read_bytes():
+                errors.append(f"{script}: contains CRLF line endings (must be LF)")
+    return errors
+
+
 def main() -> int:
     all_errors: list[str] = []
     all_errors.extend(check_xml())
     all_errors.extend(check_routes_and_controllers())
     all_errors.extend(check_php_syntax_sanity())
     all_errors.extend(check_json_and_python())
+    all_errors.extend(check_bin_line_endings())
 
     if all_errors:
         print("VALIDATION FAILED:")

@@ -38,7 +38,7 @@ def generate(nodes: int, ds_image: str, base_port: int) -> None:
             "}\n"
             "map $http_upgrade $mf_proxy_connection {\n"
             "    default upgrade;\n"
-            '    ""      close;\n'
+            '    ""      "";\n'
             "}\n",
             encoding="utf-8",
         )

@@ -46,7 +46,7 @@ getent hosts nc1.corp.local ds1.corp.local nc2.corp.local ds2.corp.local
 ```bash
 curl -ik https://nc2.corp.local/index.php/apps/mesh_federation/s2s/v1/health
 ```
-*(Если на pfSense/серверах самоподписанный TLS — убедитесь, что в `mesh_federation` включён `--allow-insecure-tls=1`.)*
+*(Если на pfSense/серверах самоподписанный TLS — импортируйте `ca.crt` в Nextcloud и/или включите `--allow-insecure-tls=1` в `mesh_federation`.)*
 - **Критерий:** HTTP-ответ от Nextcloud доходит (нет `Connection refused`, `Timeout` или блокировки pfSense), а `curl` без `-k` (или с включённым `allow_insecure_tls`) не упирается в фильтр.
 
 ### 2.2. Доступность DocumentServer через pfSense
