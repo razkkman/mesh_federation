@@ -35,7 +35,7 @@ getent hosts nc1.corp.local ds1.corp.local nc2.corp.local ds2.corp.local
   free -h
   nproc
   ```
-- **Pass criteria:** For a Master DocumentServer handling ~300 concurrent users in one spreadsheet, allocate **8–16+ GB RAM** and **4–8+ vCPU**, with `NODE_OPTIONS="--max-old-space-size=8192"`.
+- **Pass criteria:** For a Master DocumentServer handling ~300 concurrent users in one spreadsheet, allocate **8–16+ GB RAM** and **4–8+ vCPU**, with `NODE_OPTIONS="--max-old-space-size=8192"`. Ensure free disk space in `pull_temp_dir` (default `<datadirectory>/mf-tmp`) is at least `1.1×` the largest replicated archive (e.g., `>= 6 GB` for 5 GB archives).
 
 ---
 
@@ -95,7 +95,7 @@ sudo -u postgres psql -c "SHOW max_connections;"
 - **Pass criteria:** `max_connections >= 150..200` (headroom for PHP-FPM workers + cron).
 
 ### 3.4. Nextcloud System Cron
-Background jobs `HealthCheckJob`, `SyncQueueJob`, and `AutoForceSaveJob` run via Nextcloud system cron:
+Background jobs `HealthCheckJob` (every 2 min), `SyncQueueJob` (every 1 min, including hourly `mf_nonces` / `mf_audit_log` retention cleanup), `AutoForceSaveJob` (every 3 min), and `ReconcileSharesJob` (every 15 min: expired share removal, group share reconcile, watched `mf_folders` scan) run via Nextcloud system cron. Immediate group membership changes are handled via `GroupMembershipListener`.
 ```bash
 sudo crontab -u www-data -l
 ```
@@ -127,6 +127,7 @@ On each node after linking peers:
    sudo nginx -t
    curl -k https://nc1.corp.local/mf-ds-proxy/<NODE2_UID>/healthcheck
    ```
+   When using an internal root `ca.crt` with `allow_insecure_tls = false`, set `proxy_ssl_ca_path` (`--proxy-ssl-ca`) so Nginx emits `proxy_ssl_verify on;`. The helper `mf-nginx-apply` rejects symlinks and retains the **20** most recent backup directories under `/var/backups/mf-nginx/`.
 - **Pass criteria:** `nginx -t` succeeds, proxied `healthcheck` returns `true` (`HTTP 200`), and `nginx.conf` has `worker_connections 4096;` (or higher).
 
 ---
@@ -150,11 +151,12 @@ On each node after linking peers:
 
 ## 6. Final Module Verification (`mesh_federation`)
 
-1. **Topology status on every node:**
+1. **Topology status & monitoring metrics on every node:**
    ```bash
-   sudo -u www-data php /var/www/nextcloud/occ mesh:status
+   sudo -u www-data php /var/www/nextcloud/occ mesh:status --json
    ```
    - All peers are `online`, `latency_ms` is healthy, links match intended `proxy`/`direct` mode.
+   - Admin endpoint `GET /index.php/apps/mesh_federation/api/v1/metrics?format=prometheus` exposes `mf_resources_total`, `mf_resources_state`, `mf_sync_queue_depth`, `mf_sync_queue_max_attempts`, `mf_peers_online`, and `mf_peers_offline` for Prometheus/Zabbix scraping.
 2. **End-to-end user test:**
    - Non-admin users on peer servers **do not see** the `Mesh Federation` top-bar icon and get `403` on `/apps/mesh_federation/`.
    - Admin publishes a test `.xlsx` on Server-1 (`manual_branch` or `priority_quorum`) and shares it with a user/group on Server-2..N.

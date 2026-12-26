@@ -80,7 +80,7 @@ sudo rm -rf /var/www/nextcloud/custom_apps/mesh_federation
 sudo tar -xzf /tmp/mesh_federation-<version>.tar.gz -C /var/www/nextcloud/custom_apps/
 sudo chown -R www-data:www-data /var/www/nextcloud/custom_apps/mesh_federation
 
-# 4. Включить/обновить приложение и применить новые миграции БД (если есть)
+# 4. Включить/обновить приложение и применить миграции БД (обязательно для 0.6.5: Version0002Date20261226000000 добавляет mf_shares.expires_at и таблицу mf_folders)
 sudo -u www-data php /var/www/nextcloud/occ app:enable mesh_federation
 sudo -u www-data php /var/www/nextcloud/occ upgrade
 
@@ -88,7 +88,7 @@ sudo -u www-data php /var/www/nextcloud/occ upgrade
 sudo systemctl reload php8.2-fpm    # или php8.3-fpm — по версии на сервере
 ```
 
-Данные федерации (`mf_nodes`, `mf_resources`, `mf_shares`, ключи Ed25519, `node_uid`) хранятся в PostgreSQL и при замене каталога приложения **не затрагиваются** — повторная инициализация узла не нужна.
+Данные федерации (`mf_nodes`, `mf_links`, `mf_resources`, `mf_res_peers`, `mf_shares`, `mf_folders`, `mf_sync_queue`, `mf_audit_log`, `mf_nonces`, ключи Ed25519, `node_uid`) хранятся в PostgreSQL и при замене каталога приложения **не затрагиваются** — повторная инициализация узла не нужна.
 
 **Обновление самого DocumentServer (отдельная ВМ с Docker):**
 ```bash
@@ -100,21 +100,22 @@ docker compose up -d                            # пересоздать кон�
 
 **После обновления кода или изменения топологии на каждом узле с proxy-связями (включая мастер) обновите Nginx-сниппет:**
 ```bash
-# Перегенерировать сниппет и разложить по файлам (include в server{} уже настроен
+# Перегенерировать оба раздельных файла (include в server{} уже настроен
 # при установке — см. раздел 1, шаг 6; если нет — выполните его разовые команды)
-sudo -u www-data php /var/www/nextcloud/occ mesh:nginx:config > /tmp/mf-snippet.txt
-sed -n '1,/^# 2)/p' /tmp/mf-snippet.txt | sed '$d' | sudo tee /etc/nginx/conf.d/mf-maps.conf > /dev/null
-sed -n '/^# 2)/,$p' /tmp/mf-snippet.txt | sudo tee /etc/nginx/conf.d/mf-locations.inc > /dev/null
+sudo -u www-data php /var/www/nextcloud/occ mesh:nginx:config --maps | sudo tee /etc/nginx/conf.d/mf-maps.conf > /dev/null
+sudo -u www-data php /var/www/nextcloud/occ mesh:nginx:config --locations | sudo tee /etc/nginx/conf.d/mf-locations.inc > /dev/null
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
 > [!TIP] Автоматическое применение из UI
-> После разовой установки помощника (`bin/mf-nginx-apply` + sudoers, см. [[user-guide#Автоматическое применение Nginx-конфига (кнопка и автоприменение)]]) этот шаг выполняется кнопкой **«Применить к Nginx»** или автоматически при смене режимов связей — лазить на ВМ и править файлы вручную больше не нужно.
+> После разовой установки помощника (`bin/mf-nginx-apply` + sudoers, см. [[user-guide#Автоматическое применение Nginx-конфига (кнопка, разовая установка с паролем и автоприменение)]]) этот шаг выполняется кнопкой **«Применить к Nginx»** или автоматически при смене режимов связей — лазить на ВМ и править файлы вручную больше не нужно. Помощник проверяет отсутствие симлинков и хранит **20** последних бэкапов в `/var/backups/mf-nginx/`.
 
 **Проверка после обновления на каждом узле:**
 ```bash
-sudo -u www-data php /var/www/nextcloud/occ mesh:status          # пиры online, версии/связи актуальны
+sudo -u www-data php /var/www/nextcloud/occ mesh:status --json   # компактный статус + метрики очереди
 curl -k https://nc2.corp.local/mf-ds-proxy/<UID1>/healthcheck    # ожидается: true (прокси до DS мастера)
+# Метрики Prometheus (требуется сессия администратора):
+#   GET /index.php/apps/mesh_federation/api/v1/metrics?format=prometheus
 ```
 
 > [!TIP] Порядок обновления нескольких серверов
@@ -159,12 +160,20 @@ docker compose up -d
 # 3. Инициализировать все узлы, связать граф в режиме proxy и перезагрузить Nginx
 python3 bootstrap_cluster.py --nodes 5 --topology partial --mode proxy
 
-# 4. Запустить интеграционные тесты (проверка единого document.key, шаринга и failover при падении Node-1)
+# 4. Запустить статические проверки (включая синхронность docs и окончания строк LF) и интеграционные тесты
+python3 tests/validate_code.py
 python3 tests/test_mesh_federation.py --nodes 5
 
-# 5. Запустить расширенные сценарные тесты (manual_branch readonly fallback, локальный ре-шаринг, удаление шар, OCS-синхронизация)
+# 5. Запустить расширенные сценарные тесты (Сценарии 1–12: manual_branch fallback, локальный ре-шаринг,
+#    удаление шар, proxy-переключение, RBAC, File Sync/pull >4 МБ, групповой шаринг/discovery, усиление 0.6.4,
+#    функции 0.6.5: метрики, Range 206, expires_at, handoff, папки, relay, deletePeer, TTL токена, lang=ru)
 python3 tests/test_scenarios.py
+
+# 6. Запустить Playwright-тест совместного редактирования и сохранения XLSX
+python3 tests/test_xlsx_close.py
 ```
+
+Модульные тесты PHPUnit в `code/dev-cluster/tests/` покрывают `CryptoServiceTest.php`, `FailoverServiceTest.php`, `OnlyofficeServiceTest.php` и `ReplicationQueueTest.php`. GitHub Actions (`.github/workflows/federation.yml`) запускает матрицу `lint` (PHP `8.2`, `8.3`, `8.4`, проверка shell-скриптов, `validate_code.py`) и полный 3-узловой прогон `cluster` (все 4 PHPUnit-набора + Python-тесты) на каждый PR.
 
 ### Развёртывание стенда в VirtualBox (Windows)
 Для запуска кластера в изолированной Ubuntu-ВМ используйте `code/dev-cluster/vm/provision_vm.py`:
@@ -201,6 +210,7 @@ python3 bootstrap_cluster.py --nodes 3 --topology partial --mode proxy --base-po
 # 4. Прогнать тесты (тоже внутри ВМ — они останавливают/поднимают контейнеры через docker compose)
 python3 tests/test_mesh_federation.py --nodes 3 --base-port 9080
 python3 tests/test_scenarios.py --base-port 9080
+python3 tests/test_xlsx_close.py --base-port 9080
 ```
 
 **Что делает повторный bootstrap на уже работающем стенде:**
@@ -237,9 +247,9 @@ curl -s http://localhost:9082/mf-ds-proxy/<UID1>/healthcheck   # ожидает�
 
 ### Что уже оптимизировано в `mesh_federation`
 - **Nginx Upstream Keepalive (`NginxConfigService`):** для каждого DS создаётся `upstream mf_ds_<slug>` с `keepalive 64` и `proxy_set_header Connection $mf_proxy_connection` (пустой строкой для HTTP и `upgrade` для WebSocket), что убирает лишние TCP/TLS handshake при массовом открытии редактора.
-- **Неблокирующий callback (`OnlyofficeService::handleCallback`):** при наличии `fastcgi_finish_request()` ответ `{"error":0}` отдаётся DocumentServer сразу после постановки задач в `mf_sync_queue`, а рассылка файла пирам выполняется уже после закрытия HTTP-соединения.
-- **Потоковая передача крупных файлов (до 5 ГБ+ без загрузки в RAM):** файлы размером более 4 МБ автоматически передаются по протоколу `transfer_mode: "pull"` (`S2sClient::downloadToTempFile` через `'sink'` на диск + `StorageService::buildDownloadResponse` через `StreamResponse` с заголовком `X-Accel-Buffering: no`), с проверкой `hash_file('sha256')`. Для работы с архивами до 5 ГБ в продакшене задайте в Nginx `client_max_body_size 10G;` (для WebDAV PUT), в PHP-FPM — `request_terminate_timeout = 3600s`, и убедитесь, что в `/tmp` (`sys_temp_dir`) на узлах-получателях достаточно свободного места под временный файл реплики.
-- **Снижение нагрузки на БД (`CryptoService::consumeNonce`):** очистка устаревших одноразовых nonce выполняется вероятностно (`1/50` запросов), а не на каждый S2S-вызов.
+- **Отложенный неблокирующий callback (`OnlyofficeService::handleCallback`):** использует `register_shutdown_function` для запуска репликации из `mf_sync_queue` после чистого возврата `{"error":0}` в DocumentServer (исключает ошибки `headers already sent` и таймауты callback).
+- **Потоковая передача, асинхронное хэширование и блокировки очереди (до 5 ГБ+):** файлы более `4 МБ` (`INLINE_TRANSFER_LIMIT_BYTES`) переключаются на `transfer_mode: "pull"` (`S2sClient::downloadToTempFile` в каталог **`pull_temp_dir`**, по умолчанию `<datadirectory>/mf-tmp` вместо `/tmp`, с проверкой `disk_free_space()` и докачкой по HTTP **`Range` (`206`)** до **3 попыток**; безопасная обработка `416`) + `StorageService::buildDownloadResponse` (`StreamResponse` с `X-Accel-Buffering: no`) и проверкой `hash_file('sha256')`. Локальные обновления размером более **`16 МБ`** (`ASYNC_HASH_THRESHOLD_BYTES`) хэшируются в фоне без блокировки WebDAV PUT, а обработка очереди защищена `ILockingProvider`. Для архивов 5 ГБ в продакшене задайте в Nginx `client_max_body_size 10G;`, в PHP-FPM — `request_terminate_timeout = 3600s`, и обеспечьте свободное место в `pull_temp_dir` не менее `1.1×` от максимального архива.
+- **Ежечасная фоновая очистка (`SyncQueueJob`):** очистка устаревших одноразовых `mf_nonces` и записей `mf_audit_log` старше `audit_retention_days` (по умолчанию `180` дней) выполняется **раз в час**, а не на каждый S2S-вызов.
 
 ### Обязательный тюнинг серверов
 1. **Master OnlyOffice DocumentServer** (главное узкое место — один процесс Node.js `docservice` на одну открытую таблицу):
@@ -307,7 +317,7 @@ curl -s http://localhost:9082/mf-ds-proxy/<UID1>/healthcheck   # ожидает�
      sudo update-ca-certificates
      sudo -u www-data php /var/www/nextcloud/occ security:certificates:import /usr/local/share/ca-certificates/corp-root-ca.crt
      ```
-     *(Либо как временный/запасной вариант для S2S и DS включите `--allow-insecure-tls=1` / галочку **«Разрешить самоподписанные HTTPS-сертификаты (S2S / DS)»** в UI узла — обратите внимание, что эта галочка действует только на серверные запросы PHP, но не на браузеры.)*
+     *(Для строгой проверки TLS на Nginx-прокси укажите `--proxy-ssl-ca=/usr/local/share/ca-certificates/corp-root-ca.crt` в `occ mesh:node:init` или UI при выключенном `--allow-insecure-tls=0` — тогда сгенерированные `proxy`-блоки получат `proxy_ssl_verify on;`, `proxy_ssl_trusted_certificate` и `proxy_ssl_verify_depth 2;`. Как запасной вариант только для серверных запросов PHP/DS можно включить `--allow-insecure-tls=1` / галочку **«Разрешить самоподписанные HTTPS-сертификаты (S2S / DS)»** — на браузеры она не влияет.)*
    - **Контейнер OnlyOffice DS (отдельная ВМ с Docker):** пробросьте в контейнер DS сгенерированные сертификаты сервера и корневой `ca.crt` (чтобы DS доверял `https://` адресу Nextcloud при скачивании документа и отправке callback).
 4. **Синхронизация времени (внутренний NTP):** подписи S2S-запросов (`Ed25519` + timestamp/nonce) и JWT-токены OnlyOffice требуют единого времени на всех узлах. Настройте синхронизацию с внутренним NTP-сервером на каждом сервере (замените `ntp.corp.local` на свой):
    ```bash

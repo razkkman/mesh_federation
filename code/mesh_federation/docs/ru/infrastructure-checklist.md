@@ -35,7 +35,7 @@ getent hosts nc1.corp.local ds1.corp.local nc2.corp.local ds2.corp.local
   free -h
   nproc
   ```
-- **Критерий:** для Master DocumentServer под ~300 одновременных пользователей в одной таблице выделено **8–16+ ГБ RAM** и **4–8+ vCPU**, увеличен `NODE_OPTIONS="--max-old-space-size=8192"`.
+- **Критерий:** для Master DocumentServer под ~300 одновременных пользователей в одной таблице выделено **8–16+ ГБ RAM** и **4–8+ vCPU**, увеличен `NODE_OPTIONS="--max-old-space-size=8192"`. В `pull_temp_dir` (по умолчанию `<datadirectory>/mf-tmp`) достаточно свободного места — не менее `1.1×` размера самого крупного реплицируемого архива (например, `>= 6 ГБ` для архивов 5 ГБ).
 
 ---
 
@@ -95,7 +95,7 @@ sudo -u postgres psql -c "SHOW max_connections;"
 - **Критерий:** `max_connections >= 150..200` (с запасом под пул PHP-FPM и cron).
 
 ### 3.4. Фоновый Cron Nextcloud
-Фоновые задачи `HealthCheckJob`, `SyncQueueJob` и `AutoForceSaveJob` работают через системный cron Nextcloud:
+Фоновые задачи `HealthCheckJob` (раз в 2 мин), `SyncQueueJob` (раз в 1 мин, включая ежечасную очистку `mf_nonces` и `mf_audit_log`), `AutoForceSaveJob` (раз в 3 мин) и `ReconcileSharesJob` (раз в 15 мин: удаление просроченных шар, сверка групповых шар и пересканирование `mf_folders`) работают через системный cron Nextcloud. Мгновенные изменения состава групп обрабатываются событием `GroupMembershipListener`.
 ```bash
 sudo crontab -u www-data -l
 ```
@@ -121,12 +121,13 @@ sudo -u www-data php /var/www/nextcloud/occ background:cron
    sudo grep -Rn 'mf-locations.inc' /etc/nginx/sites-enabled/ /etc/nginx/conf.d/   # должен быть include внутри server{}
    grep -n 'worker_connections' /etc/nginx/nginx.conf
    ```
-   Если файлов или include нет — выполните команды подключения из [[deployment-and-testing#1. Установка на боевые серверы (Ubuntu 22.04.5 + PHP-FPM 8.2/8.3 + Nginx + PostgreSQL 14+)]] (шаг 6) или настройте автоприменение по [[user-guide#Автоматическое применение Nginx-конфига (кнопка и автоприменение)]].
+   Если файлов или include нет — выполните команды подключения из [[deployment-and-testing#1. Установка на боевые серверы (Ubuntu 22.04.5 + PHP-FPM 8.2/8.3 + Nginx + PostgreSQL 14+)]] (шаг 6) или настройте автоприменение по [[user-guide#Автоматическое применение Nginx-конфига (кнопка, разовая установка с паролем и автоприменение)]].
 3. Проверьте синтаксис и работу прокси до каждого пира:
    ```bash
    sudo nginx -t
    curl -k https://nc1.corp.local/mf-ds-proxy/<NODE2_UID>/healthcheck
    ```
+   При использовании корпоративного `ca.crt` и выключенном `allow_insecure_tls` задайте `proxy_ssl_ca_path` (`--proxy-ssl-ca`), чтобы Nginx включал `proxy_ssl_verify on;`. Помощник `mf-nginx-apply` отклоняет симлинки и хранит **20** последних бэкапов в `/var/backups/mf-nginx/`.
 - **Критерий:** `nginx -t` без ошибок, проксированный `healthcheck` возвращает `true` (`HTTP 200`), в `nginx.conf` выставлено `worker_connections 4096;` (или выше).
 
 ---
@@ -150,11 +151,12 @@ sudo -u www-data php /var/www/nextcloud/occ background:cron
 
 ## 6. Финальная проверка самого модуля `mesh_federation`
 
-1. **Статус топологии на каждом узле:**
+1. **Статус топологии и метрики мониторинга на каждом узле:**
    ```bash
-   sudo -u www-data php /var/www/nextcloud/occ mesh:status
+   sudo -u www-data php /var/www/nextcloud/occ mesh:status --json
    ```
-   - Все пиры имеют статус `online`, задержка `latency_ms` адекватная, `links` настроены в `proxy`.
+   - Все пиры имеют статус `online`, задержка `latency_ms` адекватная, `links` настроены в `proxy`/`direct`.
+   - Административный эндпоинт `GET /index.php/apps/mesh_federation/api/v1/metrics?format=prometheus` отдаёт `mf_resources_total`, `mf_resources_state`, `mf_sync_queue_depth`, `mf_sync_queue_max_attempts`, `mf_peers_online` и `mf_peers_offline` для Prometheus/Zabbix.
 2. **Сквозной тест с реальным пользователем:**
    - Обычный пользователь на ведомом сервере **не видит** иконку `Mesh Federation` в верхнем меню и получает `403` при переходе на `/apps/mesh_federation/`.
    - Админ публикует тестовую таблицу `.xlsx` на Server-1 (с политикой `manual_branch` или `priority_quorum`) и шарит её группе пользователей на Server-2..N.
