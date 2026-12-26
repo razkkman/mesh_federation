@@ -87,6 +87,7 @@
         const dl = document.createElement('a');
         dl.className = 'mf-btn primary';
         dl.textContent = t('ed_filesync_download');
+        dl.setAttribute('data-tip', t('ed_filesync_download_tip'));
         dl.href = url('/api/v1/resources/' + encodeURIComponent(resourceUid) + '/download');
         if (res.state === 'syncing') {
             dl.setAttribute('aria-disabled', 'true');
@@ -99,6 +100,7 @@
         const openFiles = document.createElement('a');
         openFiles.className = 'mf-btn';
         openFiles.textContent = t('btn_open_files');
+        openFiles.setAttribute('data-tip', t('ed_filesync_files_tip'));
         openFiles.href = filesBase + '?dir=' + encodeURIComponent(parentDir);
         actions.appendChild(openFiles);
 

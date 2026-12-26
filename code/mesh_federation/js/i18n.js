@@ -12,6 +12,9 @@
         en: {
             // Header & Tabs
             app_title: 'Mesh Federation — Collaborative Documents (N-Node Network)',
+            lang_en_tip: 'Switch interface and documentation to English',
+            lang_ru_tip: 'Switch interface and documentation to Russian',
+            modal_close_tip: 'Close',
             loading_node_status: 'Loading node status...',
             user_mode: 'User mode',
             node_not_initialized: 'Local node is not initialized — open the "Nodes & Links" tab',
@@ -30,6 +33,7 @@
             publish_title: 'Publish Local File to Mesh Federation',
             publish_file_label: 'File from your storage',
             publish_file_filter_ph: 'Filter by folder or filename...',
+            publish_filter_tip: 'Filter local files in the dropdown by folder path or filename',
             publish_failover_label: 'Failover Policy',
             publish_failover_tip: 'Defines behavior when the Active Master server goes down or becomes unreachable',
             failover_opt_quorum: 'priority_quorum (majority quorum, split-brain safe)',
@@ -48,6 +52,7 @@
             // Resources table
             resources_title: 'Available Federated Documents',
             resources_filter_ph: 'Filter federated files...',
+            resources_filter_tip: 'Filter federated documents in the table by filename or path',
             col_file: 'File',
             col_master: 'Active Master',
             col_epoch_rev: 'Epoch / Rev',
@@ -106,18 +111,44 @@
             folders_title: 'Mesh Folder Sync (Auto-Publish Subfolder)',
             folders_path_label: 'Folder path (e.g. /TeamShared)',
             folders_publish_btn: 'Watch & Sync Folder',
+            folders_publish_tip: 'Register this subfolder to auto-publish existing and new files to the selected peer/principal',
+            del_folder_tip: 'Stop watching this folder (already published files stay in Mesh)',
+            folder_deleted: 'Folder removed from Mesh Folder Sync',
+            folder_shares_count: '{count} target(s)',
             folders_empty: 'No watched folders yet.',
             folders_required_err: 'Enter folder path, target node, and user/group ID',
             folders_published_ok: 'Folder registered ({count} new files synced)',
             btn_resolve_conflict: 'Resolve Conflict',
+            btn_resolve_conflict_tip: 'Inspect the conflicting copy, download either version, and choose which one to keep',
             btn_retry_sync: 'Retry Sync',
+            btn_retry_sync_tip: 'Immediately retry pending replication queue items for this file',
             btn_handoff: 'Handoff',
+            btn_handoff_tip: 'Gracefully transfer Active Master role to another synced participant before maintenance',
+            btn_handoff_confirm_tip: 'Transfer Active Master to the selected participant node and rotate epoch',
+            handoff_no_peers: 'No other participant nodes available for handoff yet.',
             btn_branch: 'Branch',
+            btn_branch_tip: 'Fork an independent editable local copy on this server without affecting other nodes',
             btn_audit: 'Audit Log',
+            btn_audit_tip: 'View history of publishes, shares, saves, failovers, and conflicts for this file',
+            audit_col_time: 'Time',
+            audit_col_event: 'Event',
+            audit_col_node: 'Node',
+            audit_col_user: 'User',
+            audit_col_details: 'Details',
             btn_discovery: 'Discovery',
+            btn_discovery_tip: 'Configure whether this peer can list local users/groups (allow_discovery & allowed_groups)',
             btn_save: 'Save',
+            btn_save_tip: 'Save changes',
+            btn_cancel_tip: 'Cancel without saving',
             btn_regen_token: 'Regenerate',
+            btn_regen_token_tip: 'Generate a new bootstrap token with a 1-hour TTL (invalidates the previous token)',
             btn_rotate_key: 'Rotate Keys',
+            btn_rotate_key_tip: 'Generate a new Ed25519 keypair and send a signed rotation notice to all linked peers',
+            peer_mode_tip: 'Choose how user browsers reach this peer\'s DocumentServer (proxy via local Nginx or direct)',
+            conflict_keep_local_tip: 'Keep the current primary replica and clear the conflict flag',
+            conflict_accept_copy_tip: 'Replace the primary replica with the conflict copy and bump revision',
+            conflict_dismiss_tip: 'Dismiss the conflict status without modifying files',
+            nginx_elevate_submit_tip: 'Install mf-nginx-apply once using your OS sudo password (not stored) and apply Nginx config',
             sync_retried_ok: 'Sync dispatched (sent: {sent}, failed: {failed})',
             branch_created_ok: 'Autonomous branch created: {path}',
             audit_modal_title: 'Audit Log: {name}',
@@ -276,6 +307,8 @@
             ed_filesync_title: 'File Sync Resource (Non-OnlyOffice Format)',
             ed_filesync_desc: 'This format is replicated across servers without OnlyOffice co-editing. Open it directly in Nextcloud Files (built-in viewer for PDF, images, and text) or download it below.',
             ed_filesync_download: 'Download File',
+            ed_filesync_download_tip: 'Download the synced local replica directly (streamed)',
+            ed_filesync_files_tip: 'Open this folder in Nextcloud Files (built-in PDF, image, and text viewer)',
             ed_filesync_size: 'Size',
             ed_filesync_hash: 'SHA-256',
             ed_filesync_syncing: 'File transfer in progress — please try again in a moment.',
@@ -283,6 +316,9 @@
         ru: {
             // Header & Tabs
             app_title: 'Mesh Federation — Совместные документы (N-узловая сеть)',
+            lang_en_tip: 'Переключить интерфейс и документацию на английский язык',
+            lang_ru_tip: 'Переключить интерфейс и документацию на русский язык',
+            modal_close_tip: 'Закрыть',
             loading_node_status: 'Загрузка статуса узла...',
             user_mode: 'Пользовательский режим',
             node_not_initialized: 'Локальный узел не инициализирован — перейдите во вкладку «Узлы и связи»',
@@ -301,6 +337,7 @@
             publish_title: 'Опубликовать локальный файл в Mesh Federation',
             publish_file_label: 'Файл из вашего хранилища',
             publish_file_filter_ph: 'Фильтр по папке или имени файла...',
+            publish_filter_tip: 'Фильтрация локальных файлов в списке по пути папки или имени',
             publish_failover_label: 'Политика Failover',
             publish_failover_tip: 'Определяет поведение при падении или недоступности Active Master-сервера',
             failover_opt_quorum: 'priority_quorum (кворум большинства без split-brain)',
@@ -319,6 +356,7 @@
             // Resources table
             resources_title: 'Доступные федеративные документы',
             resources_filter_ph: 'Фильтр федеративных файлов...',
+            resources_filter_tip: 'Фильтрация федеративных документов в таблице по имени или пути',
             col_file: 'Файл',
             col_master: 'Active Master',
             col_epoch_rev: 'Epoch / Rev',
@@ -377,18 +415,44 @@
             folders_title: 'Синхронизация папок (автопубликация)',
             folders_path_label: 'Путь папки (например /TeamShared)',
             folders_publish_btn: 'Отслеживать и синхронизировать папку',
+            folders_publish_tip: 'Зарегистрировать подпапку для автопубликации текущих и новых файлов выбранному пиру/получателю',
+            del_folder_tip: 'Остановить отслеживание папки (уже опубликованные файлы останутся в Mesh)',
+            folder_deleted: 'Папка удалена из автосинхронизации',
+            folder_shares_count: 'получателей: {count}',
             folders_empty: 'Отслеживаемых папок пока нет.',
             folders_required_err: 'Укажите путь папки, целевой узел и ID пользователя/группы',
             folders_published_ok: 'Папка добавлена (синхронизировано новых файлов: {count})',
             btn_resolve_conflict: 'Конфликт',
+            btn_resolve_conflict_tip: 'Сравнить конфликтную копию с основной, скачать любую версию и выбрать, какую оставить',
             btn_retry_sync: 'Повторить sync',
+            btn_retry_sync_tip: 'Немедленно повторить доставку отложенных обновлений этого файла пирам',
             btn_handoff: 'Передать Master',
+            btn_handoff_tip: 'Плавно передать роль Active Master другому синхронизированному узлу (например, перед обслуживанием)',
+            btn_handoff_confirm_tip: 'Передать роль Active Master выбранному узлу и повысить epoch',
+            handoff_no_peers: 'Нет других узлов-участников для передачи роли Active Master.',
             btn_branch: 'Ветка',
+            btn_branch_tip: 'Создать независимую локальную копию на этом сервере без влияния на другие узлы',
             btn_audit: 'История',
-            btn_discovery: 'Discovery',
+            btn_audit_tip: 'Открыть журнал событий (публикации, шары, сохранения, failover и конфликты) для этого файла',
+            audit_col_time: 'Время',
+            audit_col_event: 'Событие',
+            audit_col_node: 'Узел',
+            audit_col_user: 'Пользователь',
+            audit_col_details: 'Детали',
+            btn_discovery: 'Обзор',
+            btn_discovery_tip: 'Настроить разрешение на получение списка пользователей и групп для этого пира (allow_discovery и allowed_groups)',
             btn_save: 'Сохранить',
+            btn_save_tip: 'Сохранить изменения',
+            btn_cancel_tip: 'Отменить без сохранения',
             btn_regen_token: 'Обновить токен',
+            btn_regen_token_tip: 'Сгенерировать новый bootstrap-токен со сроком действия 1 час (прежний перестанет действовать)',
             btn_rotate_key: 'Сменить ключи',
+            btn_rotate_key_tip: 'Сгенерировать новую пару ключей Ed25519 и отправить подписанное уведомление всем подключённым пирам',
+            peer_mode_tip: 'Способ подключения браузеров к DocumentServer этого пира (proxy через локальный Nginx или direct)',
+            conflict_keep_local_tip: 'Оставить текущую основную реплику и снять флаг конфликта',
+            conflict_accept_copy_tip: 'Заменить основную реплику конфликтной копией и повысить revision',
+            conflict_dismiss_tip: 'Снять статус конфликта без изменения файлов',
+            nginx_elevate_submit_tip: 'Разово установить mf-nginx-apply с паролем sudo (не сохраняется) и применить конфиг Nginx',
             sync_retried_ok: 'Синхронизация запущена (отправлено: {sent}, ошибок: {failed})',
             branch_created_ok: 'Создана автономная ветка: {path}',
             audit_modal_title: 'История событий: {name}',
@@ -547,6 +611,8 @@
             ed_filesync_title: 'Синхронизируемый файл (без редактора OnlyOffice)',
             ed_filesync_desc: 'Этот формат синхронизируется между серверами без совместного редактирования в OnlyOffice. Откройте его штатно в Nextcloud Files (встроенный просмотр PDF, картинок, текста) или скачайте напрямую.',
             ed_filesync_download: 'Скачать файл',
+            ed_filesync_download_tip: 'Скачать локальную синхронизированную копию напрямую (потоково)',
+            ed_filesync_files_tip: 'Открыть папку в Nextcloud Files (встроенный просмотрщик PDF, изображений и текста)',
             ed_filesync_size: 'Размер',
             ed_filesync_hash: 'SHA-256',
             ed_filesync_syncing: 'Идёт потоковая загрузка файла — повторите через несколько секунд.',
@@ -626,12 +692,95 @@
             return;
         }
         container.innerHTML =
-            '<button type="button" class="mf-lang-btn" data-lang="en">EN</button>' +
-            '<button type="button" class="mf-lang-btn" data-lang="ru">RU</button>';
+            '<button type="button" class="mf-lang-btn" data-lang="en" data-i18n-tip="lang_en_tip" data-tip="' + t('lang_en_tip') + '">EN</button>' +
+            '<button type="button" class="mf-lang-btn" data-lang="ru" data-i18n-tip="lang_ru_tip" data-tip="' + t('lang_ru_tip') + '">RU</button>';
         container.querySelectorAll('.mf-lang-btn').forEach((btn) => {
             btn.classList.toggle('active', btn.dataset.lang === currentLang);
             btn.addEventListener('click', () => setLang(btn.dataset.lang));
         });
+    }
+
+    function initFloatingTooltips() {
+        if (window.__mfTipsInitialized) {
+            return;
+        }
+        window.__mfTipsInitialized = true;
+        let tipEl = null;
+        let activeTarget = null;
+
+        function ensureTip() {
+            if (!tipEl) {
+                tipEl = document.createElement('div');
+                tipEl.className = 'mf-floating-tip';
+                tipEl.setAttribute('role', 'tooltip');
+                document.body.appendChild(tipEl);
+            }
+            return tipEl;
+        }
+
+        function hideTip() {
+            activeTarget = null;
+            if (tipEl) {
+                tipEl.classList.remove('visible');
+            }
+        }
+
+        function positionTip(target) {
+            const text = target.getAttribute('data-tip');
+            if (!text) {
+                hideTip();
+                return;
+            }
+            const el = ensureTip();
+            el.textContent = text;
+            el.style.left = '-9999px';
+            el.style.top = '-9999px';
+            el.classList.add('visible');
+
+            const tr = target.getBoundingClientRect();
+            const er = el.getBoundingClientRect();
+            const pad = 8;
+            let left = tr.left + (tr.width / 2) - (er.width / 2);
+            left = Math.max(pad, Math.min(window.innerWidth - er.width - pad, left));
+            let top = tr.top - er.height - 8;
+            if (top < pad) {
+                top = Math.min(window.innerHeight - er.height - pad, tr.bottom + 8);
+            }
+            el.style.left = Math.round(left) + 'px';
+            el.style.top = Math.round(top) + 'px';
+        }
+
+        document.addEventListener('mouseover', (e) => {
+            const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+            if (!target) {
+                hideTip();
+                return;
+            }
+            activeTarget = target;
+            positionTip(target);
+        });
+        document.addEventListener('mouseout', (e) => {
+            if (activeTarget && (!e.relatedTarget || !activeTarget.contains(e.relatedTarget))) {
+                hideTip();
+            }
+        });
+        document.addEventListener('focusin', (e) => {
+            const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+            if (target) {
+                activeTarget = target;
+                positionTip(target);
+            }
+        });
+        document.addEventListener('focusout', hideTip);
+        document.addEventListener('mousedown', hideTip);
+        window.addEventListener('scroll', hideTip, true);
+        window.addEventListener('resize', hideTip);
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initFloatingTooltips);
+    } else {
+        initFloatingTooltips();
     }
 
     window.MeshI18n = {
