@@ -19,17 +19,33 @@ $isAdmin = !empty($_['isAdmin']);
         </div>
         <div class="mf-actions">
             <?php if ($isAdmin): ?>
-                <button type="button" id="mf-ed-forcesave" class="mf-btn" data-i18n="ed_forcesave" data-i18n-tip="ed_forcesave_tip" data-tip="Forces DocumentServer to flush in-memory edits to disk and replicate to peers immediately">ForceSave Now</button>
-                <button type="button" id="mf-ed-failover" class="mf-btn" data-i18n="ed_failover" data-i18n-tip="ed_failover_tip" data-tip="Checks current Master availability and promotes a standby Master by quorum if needed">Check / Take Over Master</button>
-                <button type="button" id="mf-ed-branch" class="mf-btn" data-i18n="ed_branch" data-i18n-tip="ed_branch_tip" data-tip="Creates an independent local copy of the document to edit without quorum during network split">Autonomous Branch</button>
-                <button type="button" id="mf-ed-refresh" class="mf-btn" data-i18n="ed_refresh" data-i18n-tip="ed_refresh_tip" data-tip="Reloads editor session and refreshes document status">Refresh</button>
-                <a href="<?php p(\OC::$server->getURLGenerator()->linkToRoute('mesh_federation.page.index')); ?>" class="mf-btn" data-i18n="ed_back_mesh" data-i18n-tip="ed_back_mesh_tip" data-tip="Return to Mesh Federation control panel">Back to Mesh</a>
+                <button type="button" id="mf-ed-forcesave" class="mf-btn" data-i18n-tip="ed_forcesave_tip" data-tip="Forces DocumentServer to flush in-memory edits to disk and replicate to peers immediately">
+                    <svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                    <span data-i18n="ed_forcesave">ForceSave</span>
+                </button>
+                <button type="button" id="mf-ed-failover" class="mf-btn" data-i18n-tip="ed_failover_tip" data-tip="Checks current Master availability and promotes a standby Master by quorum if needed">
+                    <svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                    <span data-i18n="ed_failover">Failover</span>
+                </button>
+                <button type="button" id="mf-ed-branch" class="mf-btn" data-i18n-tip="ed_branch_tip" data-tip="Creates an independent local copy of the document to edit without quorum during network split">
+                    <svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+                    <span data-i18n="ed_branch">Branch</span>
+                </button>
+                <button type="button" id="mf-ed-refresh" class="mf-btn mf-icon-btn" data-i18n-tip="ed_refresh_tip" data-tip="Reloads editor session and refreshes document status" aria-label="Refresh">
+                    <svg class="mf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                </button>
+                <a href="<?php p(\OC::$server->getURLGenerator()->linkToRoute('mesh_federation.page.index')); ?>" class="mf-btn" data-i18n-tip="ed_back_mesh_tip" data-tip="Return to Mesh Federation control panel">
+                    <svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+                    <span data-i18n="ed_back_mesh">Mesh</span>
+                </a>
             <?php else: ?>
-                <button type="button" class="mf-btn" disabled aria-disabled="true" data-i18n="ed_forcesave" data-i18n-tip="ed_admin_only_tip" data-tip="Administrators only">ForceSave Now</button>
-                <button type="button" class="mf-btn" disabled aria-disabled="true" data-i18n="ed_failover" data-i18n-tip="ed_admin_only_tip" data-tip="Administrators only">Check / Take Over Master</button>
-                <button type="button" class="mf-btn" disabled aria-disabled="true" data-i18n="ed_branch" data-i18n-tip="ed_admin_only_tip" data-tip="Administrators only">Autonomous Branch</button>
-                <button type="button" id="mf-ed-refresh" class="mf-btn" data-i18n="ed_refresh" data-i18n-tip="ed_refresh_tip" data-tip="Reloads editor session and refreshes document status">Refresh</button>
-                <a href="<?php p(\OC::$server->getURLGenerator()->linkToRoute('files.view.index')); ?>" class="mf-btn" data-i18n="ed_back_files" data-i18n-tip="ed_back_files_tip" data-tip="Return to Nextcloud Files">Back to Files</a>
+                <button type="button" id="mf-ed-refresh" class="mf-btn mf-icon-btn" data-i18n-tip="ed_refresh_tip" data-tip="Reloads editor session and refreshes document status" aria-label="Refresh">
+                    <svg class="mf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                </button>
+                <a href="<?php p(\OC::$server->getURLGenerator()->linkToRoute('files.view.index')); ?>" class="mf-btn" data-i18n-tip="ed_back_files_tip" data-tip="Return to Nextcloud Files">
+                    <svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+                    <span data-i18n="ed_back_files">Files</span>
+                </a>
             <?php endif; ?>
             <div id="mf-lang-switch" class="mf-lang-switch" aria-label="Language"></div>
         </div>
