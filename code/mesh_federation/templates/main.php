@@ -232,7 +232,7 @@ style('mesh_federation', 'style');
                         <small id="mf-token-expiry" class="mf-hint"></small>
                     </div>
                 </div>
-                <div id="mf-http-warning" class="mf-warn-banner" style="display:none;" data-i18n="warn_plaintext_http"></div>
+                <div id="mf-http-warning" class="mf-warn-banner" style="display:none;"></div>
                 <div class="mf-actions" style="margin-bottom: 12px; gap: 18px;">
                     <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
                         <input type="checkbox" id="mf-node-ds-jwt-enabled" checked>

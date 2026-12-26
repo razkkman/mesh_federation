@@ -55,8 +55,8 @@ Fill in **Local Node Initialization / Settings** on each server:
 - **Large-file pull temp directory (optional)** — custom directory for streaming large-file pulls (`pull_temp_dir`; defaults to `<datadirectory>/mf-tmp` instead of `/tmp`).
 - **CA certificate path for Nginx `proxy_ssl_verify` (optional)** — absolute path to your corporate root `ca.crt` (e.g., `/etc/ssl/certs/corp-root-ca.crt`). When set and self-signed relaxation is **off**, generated Nginx `proxy` blocks enable strict `proxy_ssl_verify on;`.
 - **Audit log retention (days)** — retention window for `mf_audit_log` pruning (default **`180`** days, range `1–3650`).
-- **Node Bootstrap Token** — administrative token shared with peers during linking. Click **Regenerate** to issue a fresh token with a **1-hour TTL** (`bootstrap_token_expires_at`); legacy tokens have no expiry until regenerated. Failed handshake attempts are rate-limited (**10 failures per 5 min -> HTTP `429`**).
-- **Rotate Keys** — generates a new Ed25519 keypair and broadcasts a signed key-rotation notice (`/s2s/v1/key-rotate`) to connected peers.
+- **Node Bootstrap Token** — temporary token shared with peers during linking. Click **Copy** to copy it, or **Regenerate** to issue a fresh token with a **1-hour TTL** (`bootstrap_token_expires_at`); legacy tokens have no expiry until regenerated. Failed handshake attempts are rate-limited (**10 failures per 5 min -> HTTP `429`**).
+- **Rotate Keys** — generates a new Ed25519 keypair and broadcasts a signed key-rotation notice (`/s2s/v1/key-rotate`) to connected peers. Only needed if a server is compromised or during scheduled security key rotation.
 
 If any registered node uses plaintext `http://`, a warning banner reminds admins to switch to `https://` in production.
 
@@ -95,8 +95,9 @@ Under **Connect Peer (Arbitrary Graph Link)** you can link any pair of servers w
 4. Click **Perform Handshake & Connect** — both nodes exchange **Ed25519** public keys.
 
 In **Connected Nodes**, you can anytime:
+- copy the full `Node UID` using the inline copy button next to the shortened ID;
 - toggle `proxy` / `direct` mode for any link;
-- click **Discovery** to edit `allow_discovery` and `allowed_groups` for that peer without re-linking;
+- click **Discovery** to enable/disable principal listing (`allow_discovery`) and edit `allowed_groups` for that peer without re-linking (see Section 8 for full details);
 - click **Probe** to test signed S2S reachability and measure round-trip latency (ms);
 - click **Delete** to remove a link (returns `409 Conflict` when active resources still reference that peer, with a confirmation prompt to force removal and recalculate quorum).
 
@@ -178,7 +179,7 @@ Use the search box above **Available Federated Documents** (`#mf-resources-filte
    - **Permissions:** **`Read & Write (R/W)`** or **`Read Only (R)`**;
    - **Expiration Date (optional):** set an expiry timestamp (`expires_at`); expired shares are automatically revoked by `ReconcileSharesJob` (every 15 min) and `occ mesh:sync`;
    - **Node Failover Priority** (smaller integer = higher priority; origin defaults to `10`, peers commonly `20`, `30`, ...).
-3. Click **Send Invitation & Replica**. The remote node receives a replica in `/Federation/`, and matching users see a **`Federation`** folder in Nextcloud **Files**.
+3. Click **Send Invite & Replica**. The remote node receives a replica in `/Federation/`, and matching users see a **`Federation`** folder in Nextcloud **Files**.
 
 ### 3.3. Local Resharing, Updating Origin Files, Sync Status, Audit & Deletion
 - **Automatic update sync from Origin (`NodeWrittenEvent`):** When you overwrite or update a published file on its `Origin` server in Nextcloud **Files** or via WebDAV (for example uploading a newer `archive.zip`, `manual.pdf`, or editing `notes.txt`), `mesh_federation` verifies SHA-256, bumps `revision + 1`, and automatically distributes the update to all peers. Files **`> 16 MiB`** are hashed asynchronously in the background so large 5 GB WebDAV PUT requests do not block. Transfers **`> 4 MiB`** stream via zero-RAM S2S pull into `pull_temp_dir` with HTTP **`Range` (`206`) resume** (up to 3 attempts) and a `disk_free_space()` preflight check.
@@ -189,7 +190,7 @@ Use the search box above **Available Federated Documents** (`#mf-resources-filte
 
 ### 3.4. Mesh Folder Sync (Auto-Publishing Subfolders)
 Under **Mesh Folder Sync (Auto-Publish Subfolder)** you can register a dedicated local subfolder (for example `/TeamShared`, never `/` or `/Federation` / `/MeshFederation`) with target node/user/group shares, permissions, failover mode, and optional expiry:
-- Click **Watch & Sync Folder** to register the folder in `mf_folders` and immediately publish existing files (up to depth 8, 500 files per scan).
+- Click **Add Folder** to register the folder in `mf_folders` and immediately publish existing files (up to depth 8, 500 files per scan).
 - Any new file uploaded into that folder triggers `NodeCreatedEvent` and is published and shared automatically.
 - `ReconcileSharesJob` rescans watched folders every 15 minutes as a safety net.
 
@@ -197,8 +198,8 @@ Under **Mesh Folder Sync (Auto-Publish Subfolder)** you can register a dedicated
 
 ## 4. Real-Time Co-Editing
 
-- **Regular Users:** Open **Files -> `Federation`** and click any document to enter the live OnlyOffice co-editing session directly (header displays title, `Master / Epoch / Mode / State` badges, Refresh, and Back to Files).
-- **Administrators:** Can open documents from `Federation` or click **Open in OnlyOffice** in Mesh Federation (additionally accessing `ForceSave Now`, `Check / Take Over Master`, and `Autonomous Branch`).
+- **Regular Users:** Open **Files -> `Federation`** and click any document to enter the live OnlyOffice co-editing session directly (header displays title, `Master / Epoch / Mode / State` badges, refresh icon **↻**, and **Files** button; admin-only buttons are hidden).
+- **Administrators:** Can open documents from `Federation` or click **Open** in Mesh Federation (additionally accessing **`ForceSave`**, **`Failover`**, **`Branch`**, **↻**, and **`Mesh`**).
 
 ### How the App Chooses Which DocumentServer Opens a File
 
@@ -287,10 +288,11 @@ On `Node-2` at the exact same moment, the **same session** on `DS-1` opens trans
 | `Epoch: E / Rev: R` | Current ownership epoch and monotonic saved file revision |
 | `Mode: local / proxy / direct` | Browser-to-DocumentServer connection mode |
 | State (`synced` / `editing` / `readonly` / `conflict`) | Current resource state on this node |
-| **ForceSave Now** | Flushes in-memory DS edits to Master disk (`status = 6`) and triggers immediate peer replication |
-| **Check / Take Over Master** | Probes Master reachability and runs Failover if Master is down |
-| **Autonomous Branch** | Forks an isolated local copy (`(autonomous YYYYMMDD_HHMMSS)`) on local DS when disconnected |
-| **Back to Mesh** | Returns to the Mesh Federation dashboard |
+| **ForceSave** | Flushes in-memory DS edits to Master disk (`status = 6`) and triggers immediate peer replication |
+| **Failover** | Probes Master reachability and runs Failover if Master is down |
+| **Branch** | Forks an isolated local copy (`(autonomous YYYYMMDD_HHMMSS)`) on local DS when disconnected |
+| **↻** (Refresh) | Reloads the editor session and refreshes document status |
+| **← Mesh** / **← Files** | Returns admins to the Mesh Federation dashboard or regular users to Nextcloud **Files** |
 
 ---
 
@@ -340,6 +342,95 @@ When Nextcloud's standard **`onlyoffice`** connector is installed alongside `mes
 
 > [!TIP] High-Load & Air-Gapped Deployments
 > Use the `upstream keepalive` layout (`mf-maps.conf` in `http{}` + `mf-locations.inc` in `server{}`) tuned per [deployment-and-testing.md](deployment-and-testing.md#4-high-load-tuning-100-concurrent-editors-per-node), and follow [deployment-and-testing.md](deployment-and-testing.md#5-air-gapped-deployment-no-internet-access) for offline environments and internal `ca.crt` setup.
+
+---
+
+## 8. Plain-Language Reference: Buttons, Checkboxes & Statuses
+
+Written for administrators who may not be deep Nextcloud specialists — a quick "what it does, why it matters, and when to touch it" guide to every non-obvious control.
+
+### 8.1. Nodes & Links — Local Node & `config.php`
+
+| Control | What it does in plain terms | When to enable / change |
+| --- | --- | --- |
+| **Enable JWT signing for OnlyOffice DocumentServer** | Signs requests between Nextcloud and OnlyOffice with a shared secret so unauthorized clients cannot open or spoof documents. | **Leave enabled** (recommended). Turn off **only** if JWT is explicitly disabled in your DocumentServer container. |
+| **Allow self-signed HTTPS certificates (S2S / DS)** | Relaxes TLS certificate checks for **server-side** PHP requests to peer Nextcloud and DS instances. | Use only temporarily in test labs. In production with an internal root `ca.crt`, import `ca.crt` into the OS/Nextcloud (`occ security:certificates:import`) and keep this **unchecked**. It does **not** affect user browsers — workstations need `ca.crt` installed separately. |
+| **Large-file pull temp directory (optional)** | Staging folder for streaming files > 4 MiB before committing them to Nextcloud (defaults to `<datadirectory>/mf-tmp`). | Change only if your `data/` disk is low on space and you want to point buffering at another volume. |
+| **CA certificate path for Nginx `proxy_ssl_verify` (optional)** | Path to your root `ca.crt` on the Nextcloud VM (e.g., `/etc/ssl/certs/ca.crt`) so Nginx verifies remote OnlyOffice DS certificates in `proxy` mode. | Set when servers use internal HTTPS certificates and **Allow self-signed HTTPS certificates** is **off**. |
+| **Audit log retention (days)** | How long file history events (publish/share/save/failover/delete) are kept before automatic cleanup (default `180`). | Lower to save DB space or raise to meet compliance requirements. |
+| **Bootstrap Token** + **Copy** / **Regenerate** | Temporary pairing code (**1-hour TTL** after clicking **Regenerate**) given to the admin of **another** server to link the two nodes. | Click **Regenerate**, copy, and paste into the peer's **Remote Node Bootstrap Token** field. Not needed again after linking. |
+| **Rotate Keys** | Generates a new Ed25519 signing keypair and broadcasts the updated public key to all linked peers. | **Do not click routinely.** Use only after suspected server compromise or scheduled security key rotation. |
+| **Air-gapped / offline network (`has_internet_connection = false`)** | Tells Nextcloud itself that this server has no internet access, preventing slow outbound checks to app stores/update servers. | **Enable** on isolated/offline networks. |
+| **Check & Fix `config.php`** | Checks `allow_local_remote_servers` (allows Nextcloud to talk to internal/private IP servers — **required for federation!**) and `has_internet_connection`, adding any missing value to `config.php`. | Run once after installation on every node, or when moving networks. |
+
+### 8.2. Nodes & Links — Discovery & Peer Actions
+
+**What is Discovery (`Discovery` button / "Peer Discovery Settings")?**
+
+It lets one Nextcloud server fetch a peer's **list of users and groups** over signed S2S (`GET /s2s/v1/discovery/principals`) to populate the **recipient dropdown** in the Share form — so admins don't have to memorize exact usernames or group IDs.
+
+Each peer row has two settings:
+
+| Setting | Behavior | Important nuance |
+| --- | --- | --- |
+| **Allow principal discovery (users/groups)** (`allow_discovery`) | Enables/disables exchanging user and group lists for this peer pair. | Takes effect **both ways** on the server where you toggle it: if unchecked on `Node-1` for `Node-2`, then (1) `Node-1` refuses to expose its directory to `Node-2`, and (2) `Node-1` skips querying `Node-2` (switching the Share form straight to manual ID entry). |
+| **Allowed Groups** (`allowed_groups`, comma-separated) | Filters which groups/users your server exposes to this peer. Empty = all (up to 500). Example: `editors, finance` = peer sees **only** those groups and their members. | Useful when linking servers across departments or partner organizations where exposing the full directory is undesirable. |
+
+> [!IMPORTANT] Discovery controls dropdown visibility, not access enforcement
+> Disabling discovery hides the dropdown list, but **sharing still works**: an admin can always type a known username or group ID manually and grant access.
+
+Other controls in **Connected Nodes**:
+- **DS Mode (`proxy` / `direct`)** — chooses how user **browsers** reach a remote OnlyOffice DS: via your local Nginx (`proxy`, recommended for segmented networks/VPN) or straight to the remote DS (`direct`, when every workstation can reach it and trusts its TLS cert).
+- **Probe** — sends a safe signed health ping to the peer and reports `online` / `offline` plus latency in ms.
+- **Copy** (next to `Node UID`) — copies the peer's full UID (useful for troubleshooting, `/mf-ds-proxy/<UID>/` paths, or CLI commands).
+- **Delete** — unlinks the peer. If active resources still reference that peer, a confirmation dialog warns before force-removing and recalculating quorum.
+
+### 8.3. Documents & Sharing — Publishing, Row Menu (`⋯`) & Statuses
+
+**Publishing & Sharing options:**
+- **Failover Policy** (what happens if `Active Master` goes down):
+  - `priority_quorum` — **default for 3+ nodes**: promotes a new Master only with a majority of live participants (prevents split-brain edits).
+  - `priority_auto` — for **2 nodes**: surviving peer takes over automatically by priority (possible conflict copies if the link splits).
+  - `manual_branch` — never switches automatically; peers stay read-only until an admin manually clicks **Branch**.
+- **Node Failover Priority** — takeover order: **lower number = higher priority** (origin defaults to `10`, backups typically `20`, `30`).
+- **Permissions `R/W` vs `R`** — `Read & Write` (co-editing) vs `Read Only` (view only).
+- **Expiration Date (optional)** — auto-revokes the share after the chosen date/time (checked every 15 minutes).
+- **`(This server — local sharing)`** — grants access to users or groups on **the same** server (in addition to remote peers).
+- **Mesh Folder Sync (`Add Folder`)** — registers a local subfolder (e.g., `/TeamShared`) whose existing and future files auto-publish and share. Never register `/` or `/Federation` / `/MeshFederation`.
+
+**Row buttons & `⋯` menu actions:**
+
+| Action | Location | Plain-language meaning |
+| --- | --- | --- |
+| **Open** / **Download** + **Files** | Inline | Opens OnlyOffice collaborative editor (`Open`) for office formats, or streams/downloads (`Download`) and jumps to Nextcloud Files (`Files`) for non-office formats (`File Sync`). |
+| **Share** | Inline | Opens the form to grant access to a user or group on this or another server. |
+| **Retry** | Inline (on failed sync) | Re-runs replica delivery to a peer after transient network errors. |
+| **Resolve Conflict** | Inline (on `conflict`) | Shows both versions for download and lets you choose which one to keep. Nothing is overwritten silently. |
+| **Handoff** | `⋯` menu | **Gracefully** moves the live Master session to another synced peer before planned maintenance or server reboot. |
+| **Branch** | `⋯` menu & editor | Creates an **independent local copy** (`autonomous` timestamp suffix) so you can keep editing offline without overwriting the original file. |
+| **Audit Log** | `⋯` menu | Shows who published, shared, saved, failed over, or revoked access for this file. |
+| **Failover** | `⋯` menu & editor | **Emergency** check: verifies whether `Active Master` is alive, and promotes a healthy peer if it is down. |
+| **Delete** | `⋯` menu | Unpublishes the file from Mesh Federation and deletes peer replicas. **The original file on `Origin` is preserved.** |
+| **`×` on a share pill** | Access column | Revokes access for that user/group (removes the local replica on the peer if zero shares remain there). |
+
+**Badges & statuses:**
+- **`OnlyOffice`** — supports live real-time collaborative editing.
+- **`File Sync`** — non-office file (PDF, archive, image, text): synced across servers and opened with Nextcloud's built-in viewer/download.
+- **`synced`** — latest saved version is replicated and consistent.
+- **`editing`** — currently open in an active OnlyOffice session.
+- **`syncing`** — large file transfer in progress (cannot be promoted to Master until finished).
+- **`readonly`** — read-only fallback (Master unreachable and no automatic promotion/quorum).
+- **`conflict`** — divergent content arrived at identical `(Epoch / Rev)`; click **Resolve Conflict** to choose which copy wins.
+- **`Epoch / Rev`** (`e1 / r3`) — `Epoch` increments when Master changes; `Rev` increments on every saved change.
+- **`Node-2 ✓ r3`** / **`Node-2 ... r2`** — green means peer has the latest revision `r3`; amber means replication is queued or catching up.
+
+### 8.4. Nginx Proxy Tab
+
+| Button | What it does |
+| --- | --- |
+| **Refresh Snippet** | Regenerates the preview config text on screen from the current peer list. **Does not modify Nginx.** |
+| **Copy** | Copies the generated snippet to clipboard for manual deployment. |
+| **Apply to Nginx** | Writes config, tests `nginx -t`, backs up previous files (`/var/backups/mf-nginx/`), and reloads Nginx. May ask once for an OS `sudo` password (never stored). Disabled on Docker clusters where Nginx runs in a separate container. |
 
 ---
 
