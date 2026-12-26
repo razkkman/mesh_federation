@@ -52,12 +52,14 @@ tags: [federation, nextcloud_app, deployment, testing, docker, ubuntu]
      sudo -u www-data php /var/www/nextcloud/occ mesh:nginx:config --maps | sudo tee /etc/nginx/conf.d/mf-maps.conf > /dev/null
      sudo -u www-data php /var/www/nextcloud/occ mesh:nginx:config --locations | sudo tee /etc/nginx/conf.d/mf-locations.inc > /dev/null
 
-     # ONE-TIME: locate Nextcloud vhost and include .inc inside server{}
+     # ONE-TIME: locate Nextcloud vhost and include .inc inside the HTTPS/application server{} block
+     # (avoid placing it inside a port-80 "return 301 https://..." redirect block!)
      sudo grep -rl 'nc1.example.com' /etc/nginx/sites-enabled/ /etc/nginx/conf.d/
      sudo grep -q 'mf-locations.inc' /etc/nginx/sites-enabled/nextcloud || \
        sudo sed -i '/server_name .*nc1\.example\.com/a\    include /etc/nginx/conf.d/mf-locations.inc;' /etc/nginx/sites-enabled/nextcloud
      sudo nginx -t && sudo systemctl reload nginx
      ```
+   *(The automated installer `install-nginx-helper.sh` automatically selects the HTTPS / `fastcgi_pass` `server{}` block over any port-80 redirect block.)*
    The `.inc` extension is mandatory so `include /etc/nginx/conf.d/*.conf;` at `http{}` level does not try to load `location` directives.
 
 ### Upgrading the App on Live Production VMs (Without Docker)

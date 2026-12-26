@@ -169,6 +169,9 @@ class ReplicationService {
             $principalId = trim($principalId);
         }
 
+        $createdShare = null;
+        $updatedShareOldPerms = null;
+        $createdPeer = null;
         $existingShare = $this->shareMapper->findExact($resourceUid, $targetNodeUid, $principalType, $principalId);
         if ($existingShare === null) {
             $share = new Share();
@@ -178,8 +181,9 @@ class ReplicationService {
             $share->setPrincipalId($principalId);
             $share->setPermissions($permissions);
             $share->setCreatedAt(time());
-            $this->shareMapper->insert($share);
+            $createdShare = $this->shareMapper->insert($share);
         } else {
+            $updatedShareOldPerms = $existingShare->getPermissions();
             $existingShare->setPermissions($permissions);
             $this->shareMapper->update($existingShare);
         }
@@ -189,42 +193,55 @@ class ReplicationService {
             $rp->setResourceUid($resourceUid);
             $rp->setNodeUid($targetNodeUid);
             $rp->setPriority($peerPriority);
-            $this->peerMapper->insert($rp);
+            $createdPeer = $this->peerMapper->insert($rp);
         }
 
         $participants = array_map(static fn (ResourcePeer $p) => $p->toArray(), $this->peerMapper->findByResource($resourceUid));
         $shares = array_map(static fn (Share $s) => $s->toArray(), $this->shareMapper->findByResource($resourceUid));
 
         $transferredInline = true;
-        if ($isLocalTarget) {
-            $this->syncLocalNextcloudShares($resource, $shares, $localNode->getNodeUid());
-            $resp = ['local' => true];
-        } else {
-            $meta = $this->storage->getFileMetaForUser($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
-            if ((int)$meta['size'] > self::INLINE_TRANSFER_LIMIT_BYTES) {
-                $transferredInline = false;
-                $invitePayload = [
-                    'resource' => $resource->toArray(),
-                    'participants' => $participants,
-                    'shares' => $shares,
-                    'transfer_mode' => 'pull',
-                    'pull_from_uid' => $localNode->getNodeUid(),
-                    'file_size' => (int)$meta['size'],
-                    'content_hash' => (string)$meta['sha256'],
-                ];
+        try {
+            if ($isLocalTarget) {
+                $this->syncLocalNextcloudShares($resource, $shares, $localNode->getNodeUid());
+                $resp = ['local' => true];
             } else {
-                $content = $this->storage->readContent($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
-                $invitePayload = [
-                    'resource' => $resource->toArray(),
-                    'participants' => $participants,
-                    'shares' => $shares,
-                    'content_b64' => base64_encode($content),
-                ];
+                $meta = $this->storage->getFileMetaForUser($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
+                if ((int)$meta['size'] > self::INLINE_TRANSFER_LIMIT_BYTES) {
+                    $transferredInline = false;
+                    $invitePayload = [
+                        'resource' => $resource->toArray(),
+                        'participants' => $participants,
+                        'shares' => $shares,
+                        'transfer_mode' => 'pull',
+                        'pull_from_uid' => $localNode->getNodeUid(),
+                        'file_size' => (int)$meta['size'],
+                        'content_hash' => (string)$meta['sha256'],
+                    ];
+                } else {
+                    $content = $this->storage->readContent($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
+                    $invitePayload = [
+                        'resource' => $resource->toArray(),
+                        'participants' => $participants,
+                        'shares' => $shares,
+                        'content_b64' => base64_encode($content),
+                    ];
+                }
+                $resp = $this->s2sClient->requestJson($targetNode, 'POST', '/s2s/v1/resources/' . $resourceUid . '/invite', $invitePayload, 15);
+                if (($resp['status'] ?? '') === 'pull_queued') {
+                    $transferredInline = false;
+                }
             }
-            $resp = $this->s2sClient->requestJson($targetNode, 'POST', '/s2s/v1/resources/' . $resourceUid . '/invite', $invitePayload, 15);
-            if (($resp['status'] ?? '') === 'pull_queued') {
-                $transferredInline = false;
+        } catch (\Throwable $e) {
+            if ($createdShare !== null) {
+                $this->shareMapper->delete($createdShare);
+            } elseif ($existingShare !== null && $updatedShareOldPerms !== null) {
+                $existingShare->setPermissions($updatedShareOldPerms);
+                $this->shareMapper->update($existingShare);
             }
+            if ($createdPeer !== null) {
+                $this->peerMapper->delete($createdPeer);
+            }
+            throw $e;
         }
 
         // Propagate updated participants & shares to all other already-linked peers of this resource
@@ -1090,14 +1107,14 @@ class ReplicationService {
         }
 
         if ($targetNodeUid === $localNode->getNodeUid()) {
-            $this->removeLocalNextcloudShares($resource, $principalType, $principalId);
+            $remainingShares = array_map(
+                static fn (Share $s): array => $s->toArray(),
+                $this->shareMapper->findByResource($resourceUid)
+            );
+            $this->removeLocalNextcloudShares($resource, $principalType, $principalId, $remainingShares, $localNode->getNodeUid());
             $this->cleanupRecipientReplicaAfterUnshare($resource, $localNode->getNodeUid(), $principalType, $principalId);
             $fresh = $this->resourceMapper->findByUid($resourceUid);
             if ($fresh !== null) {
-                $remainingShares = array_map(
-                    static fn (Share $s): array => $s->toArray(),
-                    $this->shareMapper->findByResource($resourceUid)
-                );
                 $this->syncLocalNextcloudShares($fresh, $remainingShares, $localNode->getNodeUid());
             }
         }
@@ -1260,6 +1277,7 @@ class ReplicationService {
         }
 
         $targetRelPath = '/Federation/' . basename($res->getFileName());
+        $effectivePermsByUser = [];
         foreach ($shares as $s) {
             if (($s['target_node_uid'] ?? '') !== $localNodeUid) {
                 continue;
@@ -1287,47 +1305,70 @@ class ReplicationService {
                 if ($uid === $owner || $uid === '') {
                     continue;
                 }
-                try {
+                $effectivePermsByUser[$uid] = ($effectivePermsByUser[$uid] ?? 0) | $ncPerms;
+            }
+        }
+
+        if (empty($effectivePermsByUser)) {
+            return;
+        }
+
+        $existingByUser = [];
+        try {
+            $existingShares = $this->shareManager->getSharesBy($owner, IShare::TYPE_USER, $fileNode, false, -1);
+            foreach ($existingShares as $es) {
+                $existingByUser[$es->getSharedWith()] = $es;
+            }
+        } catch (\Throwable $e) {
+            $this->logger->warning('Mesh Federation: failed to query existing local Nextcloud shares', [
+                'resource_uid' => $res->getResourceUid(),
+                'error' => $e->getMessage(),
+            ]);
+            return;
+        }
+
+        foreach ($effectivePermsByUser as $uid => $ncPerms) {
+            try {
+                $already = $existingByUser[$uid] ?? null;
+                if ($already === null) {
                     $this->storage->ensureUserFolder($uid, 'Federation');
-                    $existingShares = $this->shareManager->getSharesBy($owner, \OCP\Share\IShare::TYPE_USER, $fileNode, false, -1);
-                    $already = null;
-                    foreach ($existingShares as $es) {
-                        if ($es->getSharedWith() === $uid) {
-                            $already = $es;
-                            break;
-                        }
-                    }
-                    if ($already === null) {
-                        $ncShare = $this->shareManager->newShare();
-                        $ncShare->setNode($fileNode);
-                        $ncShare->setShareType(IShare::TYPE_USER);
-                        $ncShare->setSharedWith($uid);
-                        $ncShare->setSharedBy($owner);
-                        $ncShare->setPermissions($ncPerms);
-                        $created = $this->shareManager->createShare($ncShare);
-                        $created->setTarget($targetRelPath);
-                        $this->shareManager->moveShare($created, $uid);
-                    } else {
+                    $ncShare = $this->shareManager->newShare();
+                    $ncShare->setNode($fileNode);
+                    $ncShare->setShareType(IShare::TYPE_USER);
+                    $ncShare->setSharedWith($uid);
+                    $ncShare->setSharedBy($owner);
+                    $ncShare->setPermissions($ncPerms);
+                    $created = $this->shareManager->createShare($ncShare);
+                    $created->setTarget($targetRelPath);
+                    $this->shareManager->moveShare($created, $uid);
+                } else {
+                    if ($already->getPermissions() !== $ncPerms) {
                         $already->setPermissions($ncPerms);
                         $this->shareManager->updateShare($already);
-                        if ($already->getTarget() !== $targetRelPath) {
-                            $already->setTarget($targetRelPath);
-                            $this->shareManager->moveShare($already, $uid);
-                        }
                     }
-                } catch (\Throwable $e) {
-                    $this->logger->warning('Mesh Federation: failed to sync local Nextcloud share', [
-                        'resource_uid' => $res->getResourceUid(),
-                        'target_user' => $uid,
-                        'principal' => $pType . ':' . $pId,
-                        'error' => $e->getMessage(),
-                    ]);
+                    if ($already->getTarget() !== $targetRelPath) {
+                        $this->storage->ensureUserFolder($uid, 'Federation');
+                        $already->setTarget($targetRelPath);
+                        $this->shareManager->moveShare($already, $uid);
+                    }
                 }
+            } catch (\Throwable $e) {
+                $this->logger->warning('Mesh Federation: failed to sync local Nextcloud share', [
+                    'resource_uid' => $res->getResourceUid(),
+                    'target_user' => $uid,
+                    'error' => $e->getMessage(),
+                ]);
             }
         }
     }
 
-    private function removeLocalNextcloudShares(Resource $res, string $principalType, string $principalId): void {
+    private function removeLocalNextcloudShares(
+        Resource $res,
+        string $principalType,
+        string $principalId,
+        array $remainingShares = [],
+        string $localNodeUid = '',
+    ): void {
         self::$syncingLocalShares = true;
         try {
             $owner = $res->getOwnerUser();
@@ -1336,10 +1377,28 @@ class ReplicationService {
                 return;
             }
 
+            $stillGrantedUsers = [];
+            if ($localNodeUid !== '') {
+                foreach ($remainingShares as $s) {
+                    if (($s['target_node_uid'] ?? '') !== $localNodeUid) {
+                        continue;
+                    }
+                    $rType = (string)($s['principal_type'] ?? 'user');
+                    $rId = (string)($s['principal_id'] ?? '');
+                    if ($rId === '') {
+                        continue;
+                    }
+                    foreach ($this->resolvePrincipalUserIds($rType, $rId) as $rUid) {
+                        $stillGrantedUsers[$rUid] = true;
+                    }
+                }
+            }
+
             $targetUsers = $this->resolvePrincipalUserIds($principalType, $principalId);
             $existingShares = $this->shareManager->getSharesBy($owner, IShare::TYPE_USER, $fileNode, false, -1);
             foreach ($existingShares as $es) {
-                if (in_array($es->getSharedWith(), $targetUsers, true)) {
+                $sharedWith = $es->getSharedWith();
+                if (in_array($sharedWith, $targetUsers, true) && !isset($stillGrantedUsers[$sharedWith])) {
                     $this->shareManager->deleteShare($es);
                 }
             }

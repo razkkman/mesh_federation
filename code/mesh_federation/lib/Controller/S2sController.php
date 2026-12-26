@@ -15,6 +15,7 @@ use OCA\MeshFederation\Db\Node;
 use OCA\MeshFederation\Db\NodeMapper;
 use OCA\MeshFederation\Db\Resource;
 use OCA\MeshFederation\Db\ResourceMapper;
+use OCA\MeshFederation\Db\ResourcePeerMapper;
 use OCA\MeshFederation\Db\Share;
 use OCA\MeshFederation\Service\CryptoService;
 use OCA\MeshFederation\Service\FailoverService;
@@ -46,6 +47,7 @@ class S2sController extends Controller {
         private NodeMapper $nodeMapper,
         private LinkMapper $linkMapper,
         private ResourceMapper $resourceMapper,
+        private ResourcePeerMapper $peerMapper,
         private IUserManager $userManager,
         private IGroupManager $groupManager,
     ) {
@@ -71,10 +73,23 @@ class S2sController extends Controller {
         if (empty($payload['node_uid']) || empty($payload['public_key']) || empty($payload['base_url'])) {
             return new DataResponse(['error' => 'Missing peer identity fields'], Http::STATUS_BAD_REQUEST);
         }
+        if (!$this->isValidHttpUrl((string)$payload['base_url'])) {
+            return new DataResponse(['error' => 'Invalid base_url scheme or host'], Http::STATUS_BAD_REQUEST);
+        }
+        foreach (['ds_public_url', 'ds_internal_url'] as $urlField) {
+            if (!empty($payload[$urlField]) && !$this->isValidHttpUrl((string)$payload[$urlField])) {
+                return new DataResponse(['error' => 'Invalid ' . $urlField . ' scheme or host'], Http::STATUS_BAD_REQUEST);
+            }
+        }
 
         $peerNode = $this->topology->upsertRemoteNode($payload);
-        $mode = (string)($payload['connection_mode'] ?? Link::MODE_PROXY);
-        $this->topology->upsertLink($peerNode->getNodeUid(), $mode, true, [], 'connected');
+        $existingLink = $this->linkMapper->findByPeerUid($peerNode->getNodeUid());
+        $mode = $existingLink !== null
+            ? $existingLink->getConnectionMode()
+            : (string)($payload['connection_mode'] ?? Link::MODE_PROXY);
+        $allowDiscovery = $existingLink !== null ? $existingLink->getAllowDiscovery() : true;
+        $allowedGroups = $existingLink !== null ? $existingLink->getAllowedGroupsList() : [];
+        $this->topology->upsertLink($peerNode->getNodeUid(), $mode, $allowDiscovery, $allowedGroups, 'connected');
 
         $local = $this->topology->getLocalNode();
         return new DataResponse([
@@ -155,6 +170,9 @@ class S2sController extends Controller {
         if ($sender === null) {
             return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
         }
+        if ($this->resourceMapper->findByUid($resourceUid) !== null && !$this->isResourceParticipant($resourceUid, $sender->getNodeUid())) {
+            return new DataResponse(['error' => 'Sender is not a participant of this resource'], Http::STATUS_FORBIDDEN);
+        }
 
         try {
             return new DataResponse($this->onlyoffice->triggerForceSave($resourceUid));
@@ -171,6 +189,9 @@ class S2sController extends Controller {
         $sender = $this->verifySignedCaller($raw);
         if ($sender === null) {
             return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
+        }
+        if ($this->linkMapper->findByPeerUid($sender->getNodeUid()) === null) {
+            return new DataResponse(['error' => 'Sender is not a linked peer'], Http::STATUS_FORBIDDEN);
         }
 
         $payload = json_decode($raw, true);
@@ -199,6 +220,9 @@ class S2sController extends Controller {
         if ($sender === null) {
             return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
         }
+        if ($this->resourceMapper->findByUid($resourceUid) !== null && !$this->isResourceParticipant($resourceUid, $sender->getNodeUid())) {
+            return new DataResponse(['error' => 'Sender is not a participant of this resource'], Http::STATUS_FORBIDDEN);
+        }
 
         $payload = json_decode($raw, true);
         if (!is_array($payload)) {
@@ -226,6 +250,9 @@ class S2sController extends Controller {
         if ($sender === null) {
             return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
         }
+        if ($this->resourceMapper->findByUid($resourceUid) !== null && !$this->isResourceParticipant($resourceUid, $sender->getNodeUid())) {
+            return new DataResponse(['error' => 'Sender is not a participant of this resource'], Http::STATUS_FORBIDDEN);
+        }
 
         $payload = json_decode($raw, true);
         $actorUser = is_array($payload) ? (string)($payload['actor_user'] ?? 's2s') : 's2s';
@@ -241,6 +268,9 @@ class S2sController extends Controller {
         $sender = $this->verifySignedCaller($raw);
         if ($sender === null) {
             return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
+        }
+        if ($this->resourceMapper->findByUid($resourceUid) !== null && !$this->isResourceParticipant($resourceUid, $sender->getNodeUid())) {
+            return new DataResponse(['error' => 'Sender is not a participant of this resource'], Http::STATUS_FORBIDDEN);
         }
 
         $payload = json_decode($raw, true);
@@ -264,6 +294,9 @@ class S2sController extends Controller {
         if ($sender === null) {
             return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
         }
+        if ($this->resourceMapper->findByUid($resourceUid) !== null && !$this->isResourceParticipant($resourceUid, $sender->getNodeUid())) {
+            return new DataResponse(['error' => 'Sender is not a participant of this resource'], Http::STATUS_FORBIDDEN);
+        }
 
         $payload = json_decode($raw, true);
         if (!is_array($payload)) {
@@ -284,6 +317,9 @@ class S2sController extends Controller {
         $resource = $this->resourceMapper->findByUid($resourceUid);
         if ($resource === null) {
             return new DataResponse(['error' => 'Resource not found'], Http::STATUS_NOT_FOUND);
+        }
+        if (!$this->isResourceParticipant($resourceUid, $sender->getNodeUid())) {
+            return new DataResponse(['error' => 'Sender is not a participant of this resource'], Http::STATUS_FORBIDDEN);
         }
         @set_time_limit(0);
         return $this->storage->buildDownloadResponse($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
@@ -314,6 +350,9 @@ class S2sController extends Controller {
         if ($sender === null) {
             return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
         }
+        if ($this->resourceMapper->findByUid($resourceUid) !== null && !$this->isResourceParticipant($resourceUid, $sender->getNodeUid())) {
+            return new DataResponse(['error' => 'Sender is not a participant of this resource'], Http::STATUS_FORBIDDEN);
+        }
         $payload = json_decode($raw, true) ?: [];
         return new DataResponse($this->failover->handleFailoverVote($sender->getNodeUid(), $resourceUid, $payload));
     }
@@ -326,6 +365,9 @@ class S2sController extends Controller {
         $sender = $this->verifySignedCaller($raw);
         if ($sender === null) {
             return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
+        }
+        if ($this->resourceMapper->findByUid($resourceUid) !== null && !$this->isResourceParticipant($resourceUid, $sender->getNodeUid())) {
+            return new DataResponse(['error' => 'Sender is not a participant of this resource'], Http::STATUS_FORBIDDEN);
         }
         $payload = json_decode($raw, true) ?: [];
 
@@ -402,6 +444,19 @@ class S2sController extends Controller {
             'scoped' => !empty($allowedGroups),
             'discovery_enabled' => true,
         ]);
+    }
+
+    private function isResourceParticipant(string $resourceUid, string $nodeUid): bool {
+        return $this->peerMapper->findOne($resourceUid, $nodeUid) !== null;
+    }
+
+    private function isValidHttpUrl(string $url): bool {
+        if (filter_var($url, FILTER_VALIDATE_URL) === false) {
+            return false;
+        }
+        $scheme = strtolower((string)(parse_url($url, PHP_URL_SCHEME) ?? ''));
+        $host = (string)(parse_url($url, PHP_URL_HOST) ?? '');
+        return in_array($scheme, ['http', 'https'], true) && $host !== '';
     }
 
     private function verifySignedCaller(string $body): ?Node {

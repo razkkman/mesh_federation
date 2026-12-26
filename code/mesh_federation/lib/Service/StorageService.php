@@ -117,11 +117,15 @@ class StorageService {
             return new DataDownloadResponse('', $fileName, $mimeType);
         }
 
-        $safeName = str_replace(["\r", "\n", '"'], '', $fileName);
+        $safeAscii = preg_replace('/[^\x20-\x7E]/', '_', str_replace(["\r", "\n", '"', '\\'], '', $fileName)) ?? 'download';
+        if ($safeAscii === '') {
+            $safeAscii = 'download';
+        }
+        $encodedName = rawurlencode(str_replace(["\r", "\n"], '', $fileName));
         return new StreamResponse($info['stream'], Http::STATUS_OK, [
             'Content-Type' => $mimeType !== '' ? $mimeType : 'application/octet-stream',
             'Content-Length' => (string)$size,
-            'Content-Disposition' => 'attachment; filename="' . $safeName . '"',
+            'Content-Disposition' => sprintf('attachment; filename="%s"; filename*=UTF-8\'\'%s', $safeAscii, $encodedName),
             'X-Accel-Buffering' => 'no',
         ]);
     }
@@ -205,6 +209,28 @@ class StorageService {
         } finally {
             if (is_resource($fh)) {
                 @fclose($fh);
+            }
+        }
+    }
+
+    /**
+     * Copy an existing Nextcloud file to an explicit relative path for a target user via stream (zero RAM overhead).
+     */
+    public function copyFileToUserPath(
+        string $sourceUserId,
+        string $sourceRelativePath,
+        int $sourceFileId,
+        string $targetUserId,
+        string $targetRelativePath,
+    ): array {
+        $meta = $this->getFileMetaForUser($sourceUserId, $sourceRelativePath, $sourceFileId);
+        $streamInfo = $this->openReadStreamForUser($sourceUserId, $sourceRelativePath, $sourceFileId);
+        $stream = $streamInfo['stream'];
+        try {
+            return $this->writeDataToPath($targetUserId, $targetRelativePath, $stream, $meta['sha256']);
+        } finally {
+            if (is_resource($stream)) {
+                @fclose($stream);
             }
         }
     }
@@ -370,16 +396,46 @@ class StorageService {
     }
 
     public function deleteFileForUser(string $userId, string $relativePath, int $fileId = 0): void {
+        $file = null;
         if ($fileId > 0) {
             try {
-                $this->getFileByIdForUser($userId, $fileId)->delete();
-                return;
+                $file = $this->getFileByIdForUser($userId, $fileId);
             } catch (\Throwable) {
-                // Fall back to path lookup
+                $file = null;
             }
         }
+        if ($file === null) {
+            try {
+                $file = $this->getFileByPathForUser($userId, $relativePath);
+            } catch (\Throwable) {
+                return;
+            }
+        }
+
+        // Unlink directly via storage to avoid Nextcloud Trashbin hooks moving versions into
+        // "/files_trashbin/versions" when invoked from unauthenticated S2S endpoints (user="").
         try {
-            $this->getFileByPathForUser($userId, $relativePath)->delete();
+            $storage = $file->getStorage();
+            $internalPath = $file->getInternalPath();
+            $cursor = $storage;
+            $targetStorage = $storage;
+            while (method_exists($cursor, 'getWrapperStorage')) {
+                $isTrash = str_contains($cursor::class, 'Trashbin');
+                $next = $cursor->getWrapperStorage();
+                if ($isTrash) {
+                    $targetStorage = $next;
+                    break;
+                }
+                $cursor = $next;
+            }
+            $targetStorage->unlink($internalPath);
+            $storage->getCache()->remove($internalPath);
+            return;
+        } catch (\Throwable) {
+            // Fall back to standard node delete
+        }
+        try {
+            $file->delete();
         } catch (\Throwable) {
             // File already missing
         }

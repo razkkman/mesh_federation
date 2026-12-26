@@ -40,9 +40,11 @@ case "$STAGING" in
     *) fail "bad_staging_path" ;;
 esac
 [ -n "$STAGING" ] || fail "bad_staging_path"
-[ -d "$STAGING" ] || fail "staging_dir_missing"
-[ -f "$STAGING/mf-maps.conf" ] || fail "staged_maps_missing"
-[ -f "$STAGING/mf-locations.inc" ] || fail "staged_locations_missing"
+[ -d "$STAGING" ] && [ ! -L "$STAGING" ] || fail "staging_dir_missing"
+[ -f "$STAGING/mf-maps.conf" ] && [ ! -L "$STAGING/mf-maps.conf" ] || fail "staged_maps_missing"
+[ -f "$STAGING/mf-locations.inc" ] && [ ! -L "$STAGING/mf-locations.inc" ] || fail "staged_locations_missing"
+[ ! -L "$MAPS_DST" ] || fail "dest_maps_symlink"
+[ ! -L "$LOC_DST" ] || fail "dest_locations_symlink"
 
 # The vhost must include mf-locations.inc inside server{} (one-time setup).
 # Search on-disk configs: nginx -T would fail before the .inc file exists for the first time.
@@ -55,15 +57,15 @@ BK=$(mktemp -d "/var/backups/mf-nginx/$(date +%Y%m%d%H%M%S)-XXXXXX")
 if [ -f "$MAPS_DST" ]; then cp -a "$MAPS_DST" "$BK/mf-maps.conf"; fi
 if [ -f "$LOC_DST" ]; then cp -a "$LOC_DST" "$BK/mf-locations.inc"; fi
 
-cp "$STAGING/mf-maps.conf" "$MAPS_DST"
-cp "$STAGING/mf-locations.inc" "$LOC_DST"
+cp -P "$STAGING/mf-maps.conf" "$MAPS_DST"
+cp -P "$STAGING/mf-locations.inc" "$LOC_DST"
 chmod 0644 "$MAPS_DST" "$LOC_DST"
 
 TLOG=$(mktemp)
+trap 'rm -f "$TLOG"' EXIT
 if ! nginx -t >"$TLOG" 2>&1; then
     rollback
     DETAIL=$(sanitize_detail "$TLOG")
-    rm -f "$TLOG"
     printf '{"ok":false,"error":"nginx_test_failed","detail":"%s"}\n' "$DETAIL"
     exit 1
 fi
@@ -71,11 +73,9 @@ fi
 if ! nginx -s reload >"$TLOG" 2>&1; then
     rollback
     DETAIL=$(sanitize_detail "$TLOG")
-    rm -f "$TLOG"
     printf '{"ok":false,"error":"nginx_reload_failed","detail":"%s"}\n' "$DETAIL"
     exit 1
 fi
 
-rm -f "$TLOG"
 printf '{"ok":true,"message":"applied_and_reloaded","backup":"%s"}\n' "$BK"
 exit 0
