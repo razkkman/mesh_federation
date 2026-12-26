@@ -336,9 +336,22 @@
         const httpWarn = document.getElementById('mf-http-warning');
         if (httpWarn) {
             const httpNodes = (data.nodes || []).filter((n) => String(n.base_url || '').toLowerCase().startsWith('http://'));
-            httpWarn.style.display = httpNodes.length > 0 ? 'block' : 'none';
-            if (httpNodes.length > 0) {
-                httpWarn.textContent = t('warn_plaintext_http', { count: httpNodes.length });
+            const httpCount = httpNodes.length;
+            httpWarn.style.display = httpCount > 0 ? 'block' : 'none';
+            if (httpCount > 0) {
+                let key;
+                if (I18N.getLang() === 'ru') {
+                    const mod100 = httpCount % 100;
+                    const mod10 = httpCount % 10;
+                    key = (mod10 === 1 && mod100 !== 11)
+                        ? 'warn_plaintext_http_one'
+                        : (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14))
+                            ? 'warn_plaintext_http_few'
+                            : 'warn_plaintext_http_many';
+                } else {
+                    key = httpCount === 1 ? 'warn_plaintext_http_one' : 'warn_plaintext_http_many';
+                }
+                httpWarn.textContent = t(key, { count: httpCount });
             }
         }
 
