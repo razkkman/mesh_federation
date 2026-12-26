@@ -36,7 +36,7 @@ When a user on any node `Node X` opens a shared document:
 1. If `active_master_node_id == Node X`: the session opens directly on local `DS_X`.
 2. If `active_master_node_id == Node Y` (`Node Y` reachable):
    - `Node X` requests session parameters from `Node Y` over the signed S2S channel.
-   - `Node Y` returns a unified `document.key` (deterministically derived from `(resource_uid, epoch, session_nonce)`, rotated only after session close `status = 2` or on `epoch` change, never on intermediate `ForceSave`), a download URL on `Node Y`, the URL of `DS_Y`, a JWT signed with `DS_Y`'s secret, and a `callbackUrl` pointing directly to `Node Y`. When handling callbacks, the file download URL from DS is automatically rewritten to Master's `ds_internal_url`, and `ForceSave` triggers from peer nodes are delegated to Master over S2S.
+   - `Node Y` returns a unified `document.key` (deterministically derived from `(resource_uid, epoch, session_nonce)`, rotated only after session close `status = 2` or on `epoch` change, never on intermediate `ForceSave`), a download URL on `Node Y`, the URL of `DS_Y`, `editorConfig.lang` (injected from `viewer_lang` **before JWT signing**), a JWT signed with `DS_Y`'s secret, and a `callbackUrl` pointing directly to `Node Y`. When handling callbacks, the file download URL from DS is automatically rewritten to Master's `ds_internal_url`, and `ForceSave` triggers from peer nodes are delegated to Master over S2S.
    - If browsers on site `X` cannot reach `DS_Y` directly (air-gapped segment / NAT), `Node X`'s Nginx transparently proxies static assets and WebSockets to `DS_Y` (`proxy` mode is configured per link).
    - **Result:** All users across all connected servers collaborate inside **one** session on `DS_Y`.
 
@@ -49,9 +49,10 @@ The `(epoch, revision)` pair forms a monotonically increasing version vector: **
    - The callback handler on `active_master` (`Node Y`, `OnlyofficeService::handleCallback`) verifies the JWT from `DS_Y` and accepts saves only if this node is still `active_master`.
    - On `status = 6` (`ForceSave` — `autoAssembly`, `AutoForceSaveJob`, or editor button) and `status = 2` (`MustSave` — last editor closing the tab), the file is downloaded from DS and hashed with `SHA-256`; if content changed (`!hash_equals`), the file is atomically updated in Nextcloud Storage and **`revision` increments by `+1`**.
    - On `status = 6`, `session_nonce` stays unchanged (live co-editing continues uninterrupted); on `status = 2`, **`session_nonce` rotates** so the next session receives a fresh `document.key`.
-   - After updating, replication jobs are queued in `mf_sync_queue` for all participant nodes of that `resource_uid`.
+   - After updating, replication jobs are queued in `mf_sync_queue` for all participant nodes of that `resource_uid`. `handleCallback` dispatches queued jobs via `register_shutdown_function` after returning `{"error":0}` cleanly to DS (no premature output / `headers already sent`).
+   - Queue dispatch is guarded by `ILockingProvider`. Payloads **`> 4 MiB`** (`INLINE_TRANSFER_LIMIT_BYTES`) stream via `pull` into `pull_temp_dir` (default `<datadirectory>/mf-tmp`) with a `disk_free_space()` check and HTTP **`Range` (`206`) resume** (up to 3 attempts; safe `416` handling). Local file updates **`> 16 MiB`** (`ASYNC_HASH_THRESHOLD_BYTES`) are hashed asynchronously in the background so large WebDAV PUTs do not block.
 3. **Incrementing `Epoch` (`epoch`) on Master change:**
-   - On `Active Master` failover or manual promotion (`FailoverService::promoteLocalToMaster`), the new leader sets **`epoch = old_epoch + 1`** (preserving current `revision`), **rotates `session_nonce`** (issuing a new `document.key` to isolate old sessions), and broadcasts `master-announce` plus the latest replica to peers.
+   - On `Active Master` failover, manual promotion (`FailoverService::promoteLocalToMaster`), or **graceful manual handoff** (`POST /api/v1/resources/{uid}/handoff`), the new leader sets **`epoch = old_epoch + 1`** (preserving current `revision`), **rotates `session_nonce`** (issuing a new `document.key` to isolate old sessions), and broadcasts `master-announce` plus the latest replica to peers. Replicas still in `syncing` state cannot be promoted or handed off, and conflicting same-epoch `master-announce` packets are rejected (`epoch_conflict`).
 4. **Anti-rollback and split-brain protection on peer nodes (`Node X`):**
    - A replica is accepted **only if** `(incoming.epoch > local.epoch)` or `(incoming.epoch == local.epoch && incoming.revision > local.revision)`. Older payloads are rejected (`rejected_stale`).
    - If `(incoming.epoch == local.epoch && incoming.revision == local.revision)` while `SHA-256` differs, `STATE_CONFLICT` is recorded and a conflict copy is written without overwriting.
@@ -73,23 +74,26 @@ Each resource specifies a `failover_policy`:
 
 ### 2.5. Local Resharing, Unsharing & Resource Deletion Sync
 - Once a peer (`Node-1` -> `Node-2`) receives a resource, `Node-2`'s admin can share it with local users/groups either through `Mesh Federation` or via standard Nextcloud Files (OCS Share API).
-- `NextcloudShareListener` (`ShareCreatedEvent` / `ShareDeletedEvent`) automatically syncs local Nextcloud shares on federated files with `mf_shares` and notifies `Active Master` and peers so `Active Master` authorizes OnlyOffice sessions for those users.
-- Revoking individual shares works via the `Mesh Federation` UI ("Access (Shares)" column, `DELETE /api/v1/resources/{uid}/shares/{shareId}`), S2S `/s2s/v1/resources/{uid}/unshare`, or standard Nextcloud share revocation, removing the file from recipients' `/Federation/` folder (if no shares remain on a recipient node, that node's local replica and resource row are deleted too).
+- `NextcloudShareListener` (`ShareCreatedEvent` / `ShareDeletedEvent`) automatically syncs local Nextcloud shares on federated files with `mf_shares` and notifies `Active Master` and peers so `Active Master` authorizes OnlyOffice sessions for those users. `GroupMembershipListener` (`UserAddedEvent` / `UserRemovedEvent`) immediately updates `/Federation/` shares when group memberships change.
+- Share entries support `R`/`R/W` permissions and optional `expires_at`. `ReconcileSharesJob` (every 15 min) purges expired shares, reconciles group shares, and rescans watched folders (`mf_folders`); `NodeCreatedEvent` auto-publishes new files dropped into watched folders, and `NodeWrittenEvent` propagates Origin updates.
+- Revoking individual shares works via the `Mesh Federation` UI ("Access (Shares)" column, `DELETE /api/v1/resources/{uid}/shares/{shareId}`), S2S `/s2s/v1/resources/{uid}/unshare`, or standard Nextcloud share revocation, removing the file from recipients' `/Federation/` folder (if no shares remain on a recipient node, that node's local replica and resource row are deleted too). On unauthenticated S2S deletes, `StorageService::deleteFileForUser()` unwraps the `Trashbin` storage wrapper (`getWrapperStorage()`) so files are removed cleanly without triggering `files_trashbin/versions` errors.
 - Full unpublishing is supported via the **Delete** button in the UI (`DELETE /api/v1/resources/{uid}` + S2S `/s2s/v1/resources/{uid}/delete`), and automatically when deleting the source file in Nextcloud Files (`NextcloudFileListener` on `BeforeNodeDeletedEvent`). `StorageService::readContent` ignores `/files_trashbin/` paths so deleted documents cannot be opened.
 
 ---
 
 ## 3. Server-to-Server (S2S) Security
-- Each node generates an asymmetric **Ed25519** keypair on initialization (`sodium_crypto_sign_keypair`, built into PHP 7.2+/8.x).
-- When linking two nodes, admins exchange `node_id`, URL, and public keys (via a one-time/admin `bootstrap_token`).
+- Each node generates an asymmetric **Ed25519** keypair on initialization (`sodium_crypto_sign_keypair`, built into PHP 7.2+/8.x). Key rotation (`POST /api/v1/node/key/rotate`) generates a fresh keypair and broadcasts a signed `/s2s/v1/key-rotate` notification to connected peers.
+- When linking two nodes, admins exchange `node_id`, URL, and public keys using a `bootstrap_token`. Regenerated tokens carry a **1-hour TTL** (`bootstrap_token_expires_at`), and failed handshake attempts are rate-limited (**10 failures per 300s -> HTTP `429`**).
 - Every S2S request is signed with:
   - Headers `X-MF-Node-Id`, `X-MF-Timestamp`, `X-MF-Nonce`, `X-MF-Signature` (Ed25519 signature over `METHOD + PATH + TIMESTAMP + NONCE + SHA256(BODY)`);
-  - Replay protection via a ±120s timestamp window and nonce tracking in the `oc_mf_nonces` DB table.
+  - Replay protection via a ±120s timestamp window and nonce tracking in `oc_mf_nonces` (pruned **hourly** alongside `mf_audit_log` retention inside `SyncQueueJob`).
+- **Transitive partial-mesh relay (`POST /s2s/v1/relay`):** When two nodes lack a direct link (or a direct transport hop fails), requests relay via an intermediate linked peer preserving end-to-end Ed25519 headers, restricted to `/s2s/v1/health` and `/s2s/v1/resources/*` (no `/relay` chaining) with a max **3-hop** limit.
+- **OnlyOffice JWT verification:** Enforces `alg = HS256` and validates `nbf` (not-before) claims when JWT signing is enabled.
 
 ---
 
 ## 4. Database Schema (PostgreSQL / Nextcloud Migrations)
-Table prefix: `oc_mf_*`:
+Table prefix: `oc_mf_*` (migration `Version0002Date20261226000000` adds `mf_shares.expires_at` and `mf_folders`):
 1. `mf_nodes`: `id`, `node_uid` (UUID), `display_name`, `base_url`, `ds_public_url`, `ds_internal_url`, `public_key`, `is_local`, `status`, `last_seen_at`, `created_at` *(JWT and TLS settings are stored in `oc_appconfig`)*.
 2. `mf_links`: `id`, `peer_node_uid`, `connection_mode` (`direct` | `proxy`), `proxy_path_prefix`, `allow_discovery` (bool), `allowed_groups` (JSON text), `latency_ms`, `status`, `updated_at`.
 3. `mf_resources`: `id`, `resource_uid` (UUID), `owner_user`, `local_file_id`, `local_path`, `file_name`, `mime_type`, `origin_node_uid`, `active_master_uid`, `epoch` (bigint), `revision` (bigint), `session_nonce`, `content_hash`, `failover_mode`, `state` (`synced` | `editing` | `syncing` | `readonly` | `conflict` | `autonomous`), `updated_at`.

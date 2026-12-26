@@ -87,13 +87,13 @@ python3 generate_cluster.py --nodes 3
 docker compose up -d
 python3 bootstrap_cluster.py --nodes 3 --topology partial --mode proxy
 
-# Static checks, integration tests, scenario suite, and Playwright XLSX save test
+# Static checks (includes docs sync & LF line endings), integration tests, Scenarios 1-12, and Playwright XLSX save test
 python3 tests/validate_code.py
 python3 tests/test_mesh_federation.py --nodes 3
 python3 tests/test_scenarios.py
-# Optional UI & PHPUnit checks (see .github/workflows/federation.yml):
+# Optional UI & PHPUnit suites (see .github/workflows/federation.yml):
 #   python3 tests/test_xlsx_close.py
-#   phpunit --bootstrap ... tests/ReplicationQueueTest.php
+#   phpunit --bootstrap ... tests/{CryptoService,FailoverService,OnlyofficeService,ReplicationQueue}Test.php
 ```
 
 For Windows hosts using VirtualBox, see `code/dev-cluster/vm/provision_vm.py` in [docs/deployment-and-testing.md](docs/deployment-and-testing.md).
@@ -103,11 +103,13 @@ For Windows hosts using VirtualBox, see `code/dev-cluster/vm/provision_vm.py` in
 # Build portable release archive (syncs docs/ and docs/ru/ into the bundle)
 python code/build_package.py
 
-# Deploy archive on each Nextcloud VM
+# Deploy archive on each Nextcloud VM (occ upgrade applies Version0002Date20261226000000 when upgrading from <= 0.6.4)
 sudo tar -xzf mesh_federation-0.6.5.tar.gz -C /var/www/nextcloud/custom_apps/
 sudo chown -R www-data:www-data /var/www/nextcloud/custom_apps/mesh_federation
 sudo -u www-data php /var/www/nextcloud/occ app:enable mesh_federation
 sudo -u www-data php /var/www/nextcloud/occ upgrade
+sudo -u www-data php /var/www/nextcloud/occ mesh:status --json
+# Monitoring endpoint (admin session): GET /index.php/apps/mesh_federation/api/v1/metrics?format=prometheus
 ```
 
 Follow [docs/deployment-and-testing.md](docs/deployment-and-testing.md) and [docs/infrastructure-checklist.md](docs/infrastructure-checklist.md) for full node initialization (`occ mesh:node:init`), peer handshakes (`occ mesh:peer:add`), private CA (`ca.crt`) setup, and high-load tuning.
