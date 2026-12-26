@@ -5,7 +5,7 @@
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](LICENSE)
 [![Nextcloud](https://img.shields.io/badge/Nextcloud-31-0082c9.svg)](https://nextcloud.com/)
 [![PHP](https://img.shields.io/badge/PHP-8.2%20%2F%208.3-777bb4.svg)](https://www.php.net/)
-[![Version](https://img.shields.io/badge/version-0.6.3-green.svg)](code/mesh_federation/appinfo/info.xml)
+[![Version](https://img.shields.io/badge/version-0.6.4-green.svg)](code/mesh_federation/appinfo/info.xml)
 
 ---
 
@@ -86,10 +86,13 @@ python3 generate_cluster.py --nodes 3
 docker compose up -d
 python3 bootstrap_cluster.py --nodes 3 --topology partial --mode proxy
 
-# Static checks, integration tests, and scenario suite
+# Static checks, integration tests, scenario suite, and Playwright XLSX save test
 python3 tests/validate_code.py
 python3 tests/test_mesh_federation.py --nodes 3
 python3 tests/test_scenarios.py
+# Optional UI & PHPUnit checks (see .github/workflows/federation.yml):
+#   python3 tests/test_xlsx_close.py
+#   phpunit --bootstrap ... tests/ReplicationQueueTest.php
 ```
 
 For Windows hosts using VirtualBox, see `code/dev-cluster/vm/provision_vm.py` in [docs/deployment-and-testing.md](docs/deployment-and-testing.md).
@@ -100,7 +103,7 @@ For Windows hosts using VirtualBox, see `code/dev-cluster/vm/provision_vm.py` in
 python code/build_package.py
 
 # Deploy archive on each Nextcloud VM
-sudo tar -xzf mesh_federation-0.6.3.tar.gz -C /var/www/nextcloud/custom_apps/
+sudo tar -xzf mesh_federation-0.6.4.tar.gz -C /var/www/nextcloud/custom_apps/
 sudo chown -R www-data:www-data /var/www/nextcloud/custom_apps/mesh_federation
 sudo -u www-data php /var/www/nextcloud/occ app:enable mesh_federation
 sudo -u www-data php /var/www/nextcloud/occ upgrade

@@ -25,8 +25,8 @@ tags: [federation, nextcloud_app, architecture, specification, onlyoffice, mesh]
 
 ### 2.1. Per-Resource Authority (Координатор на уровне документа)
 В произвольном графе серверов единый глобальный «главный сервер» не обязателен. У каждого расшаренного документа/папки (`resource_uid`) есть:
-- `origin_node_id` — узел, создавший ресурс;
-- `active_master_node_id` — узел, чей `DocumentServer` **прямо сейчас** обслуживает активную real-time сессию редактирования этого документа;
+- `origin_node_uid` — узел, создавший ресурс;
+- `active_master_uid` — узел, чей `DocumentServer` **прямо сейчас** обслуживает активную real-time сессию редактирования этого документа;
 - `epoch` — монотонно возрастающий счётчик смены владельца (`Master`);
 - `revision` — монотонно возрастающий номер версии файла внутри текущей `epoch`;
 - `content_hash` — `SHA-256` файла.
@@ -84,23 +84,24 @@ tags: [federation, nextcloud_app, architecture, specification, onlyoffice, mesh]
 - При добавлении связи между двумя узлами администраторы обмениваются `node_id`, URL и публичными ключами (или invite-токеном одноразовой привязки).
 - Каждый S2S-запрос подписывается:
   - заголовки `X-MF-Node-Id`, `X-MF-Timestamp`, `X-MF-Nonce`, `X-MF-Signature` (подпись Ed25519 от `METHOD + PATH + TIMESTAMP + NONCE + SHA256(BODY)`);
-  - защита от replay-атак через окно времени (±60 сек) и проверку `nonce` в Redis/БД.
+  - защита от replay-атак через окно времени (±120 сек) и проверку `nonce` в таблице БД `oc_mf_nonces`.
 
 ---
 
 ## 4. Схема базы данных (PostgreSQL / Nextcloud Migrations)
 Префикс таблиц: `oc_mf_*`:
-1. `mf_nodes`: `id`, `node_uid` (UUID), `display_name`, `base_url`, `ds_public_url`, `ds_internal_url`, `public_key`, `is_local`, `status`, `last_seen_at`.
-2. `mf_links`: `id`, `peer_node_uid`, `connection_mode` (`direct` | `proxy`), `allow_user_discovery` (bool), `allowed_groups_json`, `status`, `latency_ms`.
-3. `mf_resources`: `id`, `resource_uid` (UUID), `local_file_id`, `local_path`, `origin_node_uid`, `active_master_node_uid`, `epoch` (bigint), `revision` (bigint), `content_hash`, `failover_mode`, `state` (`synced` | `editing` | `readonly` | `conflict` | `autonomous`), `updated_at`.
-4. `mf_resource_participants`: `id`, `resource_uid`, `node_uid`, `priority` (int), `last_synced_epoch`, `last_synced_revision`, `last_synced_hash`, `last_sync_at`.
-5. `mf_shares`: `id`, `resource_uid`, `target_node_uid`, `principal_type` (`user` | `group`), `principal_id`, `permissions` (read/write/reshare/admin).
+1. `mf_nodes`: `id`, `node_uid` (UUID), `display_name`, `base_url`, `ds_public_url`, `ds_internal_url`, `public_key`, `is_local`, `status`, `last_seen_at`, `created_at` *(настройки JWT и TLS хранятся в `oc_appconfig`)*.
+2. `mf_links`: `id`, `peer_node_uid`, `connection_mode` (`direct` | `proxy`), `proxy_path_prefix`, `allow_discovery` (bool), `allowed_groups` (JSON-текст), `latency_ms`, `status`, `updated_at`.
+3. `mf_resources`: `id`, `resource_uid` (UUID), `owner_user`, `local_file_id`, `local_path`, `file_name`, `mime_type`, `origin_node_uid`, `active_master_uid`, `epoch` (bigint), `revision` (bigint), `session_nonce`, `content_hash`, `failover_mode`, `state` (`synced` | `editing` | `syncing` | `readonly` | `conflict` | `autonomous`), `updated_at`.
+4. `mf_res_peers`: `id`, `resource_uid`, `node_uid`, `priority` (int), `synced_epoch`, `synced_revision`, `synced_hash`, `last_sync_at`.
+5. `mf_shares`: `id`, `resource_uid`, `target_node_uid`, `principal_type` (`user` | `group`), `principal_id`, `permissions` (read/write/reshare/admin), `created_at`.
 6. `mf_sync_queue`: `id`, `resource_uid`, `target_node_uid`, `epoch`, `revision`, `attempts`, `next_retry_at`, `last_error`.
 7. `mf_audit_log`: `id`, `resource_uid`, `event_type`, `actor_node_uid`, `actor_user`, `details_json`, `created_at`.
+8. `mf_nonces`: `id`, `node_uid`, `nonce`, `expires_at` (уникальный индекс `(node_uid, nonce)` для защиты S2S от replay-атак).
 
 ---
 
-## 5. Реализованные этапы в `/code` (актуально на `0.6.3`)
+## 5. Реализованные этапы в `/code` (актуально на `0.6.4`)
 - **Этап 1:** Каркас Nextcloud-приложения (`code/mesh_federation`) + локальный многоузловой стенд на Docker (`code/dev-cluster`: $N$ узлов Nextcloud + PostgreSQL + Redis + OnlyOffice DS + Nginx) и скрипт развёртывания ВМ в VirtualBox (`code/dev-cluster/vm/provision_vm.py`).
 - **Этап 2:** Криптография S2S (Ed25519), реестр узлов и произвольных связей (`mf_nodes`, `mf_links`), CLI (`occ mesh:*`), Admin UI и автоматизация Nginx (`mf-nginx-apply`, `install-nginx-helper.sh`, `mf-elevate.py`, `occ mesh:nginx:apply`).
 - **Этап 3:** Реестр федеративных ресурсов (`mf_resources`), гранулярный шаринг с синхронизацией стандартных шар Nextcloud (`NextcloudShareListener`), удаление шар и ресурсов (`BeforeNodeDeletedEvent`) и репликация с защитой от отката (`epoch`/`revision`/`sha256`).

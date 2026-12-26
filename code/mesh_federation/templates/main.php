@@ -126,7 +126,7 @@ style('mesh_federation', 'style');
                     </div>
                     <div class="mf-field">
                         <label data-i18n="local_node_ds_jwt">JWT Secret of local OnlyOffice DS (leave blank to keep)</label>
-                        <input type="text" id="mf-node-ds-jwt" placeholder="supersecret">
+                        <input type="password" id="mf-node-ds-jwt" placeholder="supersecret" autocomplete="new-password">
                     </div>
                     <div class="mf-field">
                         <label data-i18n="local_node_token">Bootstrap Token (for peer pairing)</label>

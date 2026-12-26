@@ -46,4 +46,11 @@ class SyncQueueMapper extends QBMapper {
             ->setMaxResults($limit);
         return $this->findEntities($qb);
     }
+
+    public function deleteByTargetNodeUid(string $nodeUid): int {
+        $qb = $this->db->getQueryBuilder();
+        $qb->delete($this->getTableName())
+            ->where($qb->expr()->eq('target_node_uid', $qb->createNamedParameter($nodeUid)));
+        return $qb->executeStatement();
+    }
 }

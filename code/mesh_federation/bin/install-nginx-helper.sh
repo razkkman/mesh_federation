@@ -60,11 +60,12 @@ if ! grep -Rqs 'mf-locations\.inc' /etc/nginx 2>/dev/null; then
     if [ -n "$DOMAIN" ]; then
         SAFE_DOMAIN=$(printf '%s' "$DOMAIN" | tr -cd 'a-zA-Z0-9._-')
         if [ -n "$SAFE_DOMAIN" ]; then
-            VHOST=$(grep -rslF "$SAFE_DOMAIN" /etc/nginx/sites-enabled/ /etc/nginx/conf.d/ 2>/dev/null | grep -v 'mf-maps\.conf' | head -n 1 || true)
+            SAFE_DOMAIN_RE=$(printf '%s' "$SAFE_DOMAIN" | sed 's/\./\\./g')
+            VHOST=$(grep -rE "^[^#]*${SAFE_DOMAIN_RE}" /etc/nginx/sites-enabled/ /etc/nginx/conf.d/ 2>/dev/null | cut -d: -f1 | grep -v 'mf-maps\.conf' | head -n 1 || true)
         fi
     fi
     if [ -z "$VHOST" ]; then
-        VHOST=$(grep -rslE 'nextcloud|index\.php' /etc/nginx/sites-enabled/ /etc/nginx/conf.d/ 2>/dev/null | grep -v 'mf-maps\.conf' | head -n 1 || true)
+        VHOST=$(grep -rE '^[^#]*(nextcloud|index\.php)' /etc/nginx/sites-enabled/ /etc/nginx/conf.d/ 2>/dev/null | cut -d: -f1 | grep -v 'mf-maps\.conf' | head -n 1 || true)
     fi
     if [ -z "$VHOST" ]; then
         fail "vhost_not_found" "Nextcloud vhost not found in /etc/nginx. Add 'include /etc/nginx/conf.d/mf-locations.inc;' inside server{} manually."
@@ -74,15 +75,68 @@ if ! grep -Rqs 'mf-locations\.inc' /etc/nginx 2>/dev/null; then
     BK_VHOST="/var/backups/mf-nginx/vhost-$(date +%Y%m%d%H%M%S)-$$.bak"
     cp -a "$VHOST" "$BK_VHOST"
 
-    if grep -qE '^[[:space:]]*server_name[[:space:]]' "$VHOST"; then
-        awk '
-            !done && /^[[:space:]]*server_name[[:space:]]/ {
-                print
-                print "    include /etc/nginx/conf.d/mf-locations.inc;"
-                done=1
-                next
+    # Prefer the HTTPS/application server{} block (ssl, fastcgi_pass, root, proxy_pass)
+    # over an HTTP port-80 redirect server{} block (return 301 ...).
+    TARGET_LINE=$(awk '
+        {
+            raw = $0
+            clean = raw
+            sub(/#.*/, "", clean)
+
+            if (!in_srv && clean ~ /(^|[[:space:]])server[[:space:]]*\{/) {
+                in_srv = 1
+                srv_idx++
+                srv_start[srv_idx] = NR
+                srv_sname[srv_idx] = 0
+                srv_score[srv_idx] = 0
+                depth = 0
             }
+
+            if (in_srv) {
+                tmp = clean
+                n_open = gsub(/\{/, "{", tmp)
+                tmp = clean
+                n_close = gsub(/\}/, "}", tmp)
+                if (clean ~ /^[[:space:]]*server_name[[:space:]]/ && srv_sname[srv_idx] == 0) {
+                    srv_sname[srv_idx] = NR
+                }
+                if (clean ~ /[[:space:]]ssl([[:space:];]|$)/ || clean ~ /ssl_certificate[[:space:]]/) {
+                    srv_score[srv_idx] += 10
+                }
+                if (clean ~ /fastcgi_pass[[:space:]]|index\.php|proxy_pass[[:space:]]/) {
+                    srv_score[srv_idx] += 5
+                }
+                if (clean ~ /^[[:space:]]*root[[:space:]]/) {
+                    srv_score[srv_idx] += 3
+                }
+                if (clean ~ /return[[:space:]]+30[1278][[:space:]]+https:/) {
+                    srv_score[srv_idx] -= 10
+                }
+                depth += n_open - n_close
+                if (depth <= 0) {
+                    in_srv = 0
+                }
+            }
+        }
+        END {
+            best = 0
+            best_score = -9999
+            for (i = 1; i <= srv_idx; i++) {
+                if (srv_score[i] > best_score) {
+                    best_score = srv_score[i]
+                    best = i
+                }
+            }
+            if (best > 0) {
+                print (srv_sname[best] > 0 ? srv_sname[best] : srv_start[best])
+            }
+        }
+    ' "$VHOST")
+
+    if [ -n "$TARGET_LINE" ] && [ "$TARGET_LINE" -gt 0 ] 2>/dev/null; then
+        awk -v target="$TARGET_LINE" '
             { print }
+            NR == target { print "    include /etc/nginx/conf.d/mf-locations.inc;" }
         ' "$VHOST" > "${VHOST}.mf-tmp"
     else
         awk '

@@ -200,7 +200,7 @@
                 </td>
                 <td><span class="mf-badge ${esc(n.status)}">${esc(n.status)} (${esc(link.latency_ms)} ms)</span></td>
                 <td class="mf-actions">
-                    <button type="button" class="mf-btn mf-probe-btn" data-uid="${esc(n.node_uid)}" data-tip="${esc(t('probe_btn_tip'))}">Probe</button>
+                    <button type="button" class="mf-btn mf-probe-btn" data-uid="${esc(n.node_uid)}" data-tip="${esc(t('probe_btn_tip'))}">${esc(t('btn_probe'))}</button>
                     <button type="button" class="mf-btn danger mf-del-peer-btn" data-uid="${esc(n.node_uid)}" data-tip="${esc(t('del_peer_btn_tip'))}">${esc(t('btn_delete'))}</button>
                 </td>
             </tr>`;
@@ -562,6 +562,8 @@
         s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
         s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
         s = s.replace(/\[\[([^\]|#]+)(?:#[^\]]+)?\]\]/g, '<a href="#" class="mf-doc-wikilink" data-doc="$1.md">$1</a>');
+        s = s.replace(/\[([^\]]+)\]\((?:\.\/)?([a-zA-Z0-9._-]+\.md)(?:#[^)]+)?\)/g, '<a href="#" class="mf-doc-wikilink" data-doc="$2">$1</a>');
+        s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
         return s;
     }
 

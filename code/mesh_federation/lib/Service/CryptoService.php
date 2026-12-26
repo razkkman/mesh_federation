@@ -210,15 +210,25 @@ class CryptoService {
             return null;
         }
         [$headerB64, $payloadB64, $sigB64] = $parts;
+        $headerRaw = $this->base64UrlDecode($headerB64);
+        $header = $headerRaw !== null ? json_decode($headerRaw, true) : null;
+        if (!is_array($header) || strtoupper((string)($header['alg'] ?? '')) !== 'HS256') {
+            return null;
+        }
         $expectedSig = $this->base64UrlEncode(hash_hmac('sha256', $headerB64 . '.' . $payloadB64, $secret, true));
         if (!hash_equals($expectedSig, $sigB64)) {
             return null;
         }
-        $payload = json_decode($this->base64UrlDecode($payloadB64), true);
+        $payloadRaw = $this->base64UrlDecode($payloadB64);
+        $payload = $payloadRaw !== null ? json_decode($payloadRaw, true) : null;
         if (!is_array($payload)) {
             return null;
         }
-        if (isset($payload['exp']) && is_numeric($payload['exp']) && (int)$payload['exp'] < time()) {
+        $now = time();
+        if (isset($payload['nbf']) && is_numeric($payload['nbf']) && (int)$payload['nbf'] > $now) {
+            return null;
+        }
+        if (isset($payload['exp']) && is_numeric($payload['exp']) && (int)$payload['exp'] < $now) {
             return null;
         }
         return $payload;
@@ -252,11 +262,12 @@ class CryptoService {
         return rtrim(strtr(base64_encode($data), '+/', '-_'), '=');
     }
 
-    private function base64UrlDecode(string $data): string {
+    private function base64UrlDecode(string $data): ?string {
         $pad = strlen($data) % 4;
         if ($pad > 0) {
             $data .= str_repeat('=', 4 - $pad);
         }
-        return (string)base64_decode(strtr($data, '-_', '+/'), true);
+        $decoded = base64_decode(strtr($data, '-_', '+/'), true);
+        return $decoded === false ? null : $decoded;
     }
 }
