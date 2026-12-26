@@ -136,7 +136,7 @@
         const box = document.getElementById('mf-ed-error');
         if (!box) return;
         box.style.display = 'block';
-        box.style.borderColor = isError ? '#dc2626' : '#16a34a';
+        box.style.borderColor = isError ? 'var(--color-error, #DB0606)' : 'var(--color-success, #2d7b41)';
         box.textContent = msg;
     }
 
@@ -228,9 +228,24 @@
         }
     }
 
+    async function withBusy(btn, fn) {
+        if (!btn || btn.classList.contains('is-busy')) {
+            return;
+        }
+        btn.classList.add('is-busy');
+        const wasDisabled = btn.disabled;
+        btn.disabled = true;
+        try {
+            return await fn();
+        } finally {
+            btn.classList.remove('is-busy');
+            btn.disabled = wasDisabled;
+        }
+    }
+
     const forcesaveBtn = document.getElementById('mf-ed-forcesave');
     if (forcesaveBtn) {
-        forcesaveBtn.addEventListener('click', async () => {
+        forcesaveBtn.addEventListener('click', () => withBusy(forcesaveBtn, async () => {
             try {
                 const res = await api('/api/v1/resources/' + encodeURIComponent(resourceUid) + '/forcesave', 'POST', {});
                 const code = (res && res.error !== undefined) ? res.error : (res.http_status ?? 'ok');
@@ -238,12 +253,12 @@
             } catch (e) {
                 showError(t('ed_forcesave_err', { err: e.message }));
             }
-        });
+        }));
     }
 
     const failoverBtn = document.getElementById('mf-ed-failover');
     if (failoverBtn) {
-        failoverBtn.addEventListener('click', async () => {
+        failoverBtn.addEventListener('click', () => withBusy(failoverBtn, async () => {
             try {
                 const res = await api('/api/v1/resources/' + encodeURIComponent(resourceUid) + '/failover', 'POST', { force_local: false });
                 const summary = res.switched
@@ -254,12 +269,12 @@
             } catch (e) {
                 showError(t('ed_failover_err', { err: e.message }));
             }
-        });
+        }));
     }
 
     const branchBtn = document.getElementById('mf-ed-branch');
     if (branchBtn) {
-        branchBtn.addEventListener('click', async () => {
+        branchBtn.addEventListener('click', () => withBusy(branchBtn, async () => {
             try {
                 const res = await api('/api/v1/resources/' + encodeURIComponent(resourceUid) + '/branch', 'POST', {});
                 const branchUid = res.branch && res.branch.resource_uid;
@@ -269,7 +284,7 @@
             } catch (e) {
                 showError(t('ed_branch_err', { err: e.message }));
             }
-        });
+        }));
     }
 
     const refreshBtn = document.getElementById('mf-ed-refresh');

@@ -15,11 +15,23 @@ style('mesh_federation', 'style');
         </div>
         <div class="mf-header-controls">
             <div class="mf-tabs">
-                <button type="button" class="mf-tab-btn active" data-tab="resources" data-i18n="tab_resources" data-i18n-tip="tab_resources_tip" data-tip="Publish files to the mesh network, grant access to peers/groups, and open the editor">Documents &amp; Sharing</button>
+                <button type="button" class="mf-tab-btn active" data-tab="resources" data-i18n-tip="tab_resources_tip" data-tip="Publish files to the mesh network, grant access to peers/groups, and open the editor">
+                    <svg class="mf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                    <span data-i18n="tab_resources">Documents &amp; Sharing</span>
+                </button>
                 <?php if ($_['isAdmin']): ?>
-                    <button type="button" class="mf-tab-btn" data-tab="topology" data-i18n="tab_topology" data-i18n-tip="tab_topology_tip" data-tip="Configure the local server, link peer servers, and verify config.php">Nodes &amp; Links</button>
-                    <button type="button" class="mf-tab-btn" data-tab="nginx" data-i18n="tab_nginx" data-i18n-tip="tab_nginx_tip" data-tip="Generated Nginx reverse-proxy configuration for peer OnlyOffice DocumentServers">Nginx Proxy</button>
-                    <button type="button" class="mf-tab-btn" data-tab="docs" data-i18n="tab_docs" data-i18n-tip="tab_docs_tip" data-tip="Built-in guides, infrastructure checklist, and manuals (read online or download)">Documentation</button>
+                    <button type="button" class="mf-tab-btn" data-tab="topology" data-i18n-tip="tab_topology_tip" data-tip="Configure the local server, link peer servers, and verify config.php">
+                        <svg class="mf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+                        <span data-i18n="tab_topology">Nodes &amp; Links</span>
+                    </button>
+                    <button type="button" class="mf-tab-btn" data-tab="nginx" data-i18n-tip="tab_nginx_tip" data-tip="Generated Nginx reverse-proxy configuration for peer OnlyOffice DocumentServers">
+                        <svg class="mf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
+                        <span data-i18n="tab_nginx">Nginx Proxy</span>
+                    </button>
+                    <button type="button" class="mf-tab-btn" data-tab="docs" data-i18n-tip="tab_docs_tip" data-tip="Built-in guides, infrastructure checklist, and manuals (read online or download)">
+                        <svg class="mf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                        <span data-i18n="tab_docs">Documentation</span>
+                    </button>
                 <?php endif; ?>
             </div>
             <div id="mf-lang-switch" class="mf-lang-switch" aria-label="Language"></div>
@@ -28,7 +40,7 @@ style('mesh_federation', 'style');
 
     <div id="mf-alert" class="mf-card mf-alert" style="display:none;" role="status">
         <span id="mf-alert-text" class="mf-alert-text"></span>
-        <button type="button" id="mf-alert-close" class="mf-btn" data-i18n-tip="modal_close_tip" data-tip="Close" aria-label="Close">×</button>
+        <button type="button" id="mf-alert-close" class="mf-btn mf-icon-btn" data-i18n-tip="modal_close_tip" data-tip="Close" aria-label="Close">×</button>
     </div>
 
     <section id="mf-tab-resources" class="mf-tab-panel">
@@ -51,7 +63,10 @@ style('mesh_federation', 'style');
                 </div>
             </div>
             <div class="mf-card-actions">
-                <button type="button" id="mf-publish-btn" class="mf-btn primary" data-i18n="publish_btn" data-i18n-tip="publish_btn_tip" data-tip="Registers the selected file in Mesh Federation and makes this server its Active Master for co-editing">Publish to Mesh</button>
+                <button type="button" id="mf-publish-btn" class="mf-btn primary" data-i18n-tip="publish_btn_tip" data-tip="Registers the selected file in Mesh Federation and makes this server its Active Master for co-editing">
+                    <svg class="mf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                    <span data-i18n="publish_btn">Publish to Mesh</span>
+                </button>
             </div>
         </div>
 
@@ -96,7 +111,9 @@ style('mesh_federation', 'style');
                     <label for="mf-share-principal-select" data-i18n="share_principal_id">Username or Group ID on target node</label>
                     <div class="mf-inline-select">
                         <select id="mf-share-principal-select"></select>
-                        <button type="button" id="mf-share-refresh-principals" class="mf-btn" data-i18n-tip="share_refresh_tip" data-tip="Refresh users and groups list from target server" aria-label="Refresh">↻</button>
+                        <button type="button" id="mf-share-refresh-principals" class="mf-btn mf-icon-btn" data-i18n-tip="share_refresh_tip" data-tip="Refresh users and groups list from target server" aria-label="Refresh">
+                            <svg class="mf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                        </button>
                     </div>
                     <input type="text" id="mf-share-principal-id" data-i18n-placeholder="share_principal_ph" placeholder="e.g. admin or editors" style="display:none; margin-top:6px;">
                     <small id="mf-share-principal-hint" class="mf-hint"></small>
@@ -148,7 +165,10 @@ style('mesh_federation', 'style');
                     </div>
                 </div>
                 <div class="mf-card-actions">
-                    <button type="button" id="mf-folder-publish-btn" class="mf-btn primary" data-i18n="folders_publish_btn" data-i18n-tip="folders_publish_tip" data-tip="Register this subfolder to auto-publish existing and new files">Watch &amp; Sync Folder</button>
+                    <button type="button" id="mf-folder-publish-btn" class="mf-btn primary" data-i18n-tip="folders_publish_tip" data-tip="Register this subfolder to auto-publish existing and new files">
+                        <svg class="mf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>
+                        <span data-i18n="folders_publish_btn">Add Folder</span>
+                    </button>
                 </div>
                 <div id="mf-folders-list" class="mf-folders-list"></div>
             </div>
@@ -196,8 +216,18 @@ style('mesh_federation', 'style');
                         <label data-i18n="local_node_token">Bootstrap Token (for peer pairing)</label>
                         <div class="mf-inline-select">
                             <input type="text" id="mf-local-bootstrap-token" readonly>
-                            <button type="button" id="mf-regen-token-btn" class="mf-btn" data-i18n="btn_regen_token" data-i18n-tip="btn_regen_token_tip" data-tip="Generate a new bootstrap token with a 1-hour TTL">Regenerate</button>
-                            <button type="button" id="mf-rotate-key-btn" class="mf-btn" data-i18n="btn_rotate_key" data-i18n-tip="btn_rotate_key_tip" data-tip="Generate a new Ed25519 keypair and notify linked peers">Rotate Keys</button>
+                            <button type="button" id="mf-copy-token-btn" class="mf-btn" data-i18n-tip="btn_copy_token_tip" data-tip="Copy bootstrap token to clipboard">
+                                <svg class="mf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                                <span data-i18n="btn_copy">Copy</span>
+                            </button>
+                            <button type="button" id="mf-regen-token-btn" class="mf-btn" data-i18n-tip="btn_regen_token_tip" data-tip="Generate a new bootstrap token with a 1-hour TTL">
+                                <svg class="mf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                                <span data-i18n="btn_regen_token">Regenerate</span>
+                            </button>
+                            <button type="button" id="mf-rotate-key-btn" class="mf-btn" data-i18n-tip="btn_rotate_key_tip" data-tip="Generate a new Ed25519 keypair and notify linked peers">
+                                <svg class="mf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+                                <span data-i18n="btn_rotate_key">Rotate Keys</span>
+                            </button>
                         </div>
                         <small id="mf-token-expiry" class="mf-hint"></small>
                     </div>
@@ -213,7 +243,10 @@ style('mesh_federation', 'style');
                         <span data-i18n="local_node_tls_chk">Allow self-signed HTTPS certificates (S2S / DS)</span>
                     </label>
                 </div>
-                <button type="button" id="mf-save-local-node" class="mf-btn primary" data-i18n="save_local_node" data-i18n-tip="save_local_node_tip" data-tip="Saves URLs, keys, and OnlyOffice/TLS settings for this node and enables allow_local_remote_servers in config.php">Save Local Node</button>
+                <button type="button" id="mf-save-local-node" class="mf-btn primary" data-i18n-tip="save_local_node_tip" data-tip="Saves URLs, keys, and OnlyOffice/TLS settings for this node and enables allow_local_remote_servers in config.php">
+                    <svg class="mf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                    <span data-i18n="save_local_node">Save Local Node</span>
+                </button>
             </div>
 
             <div class="mf-card">
@@ -240,7 +273,10 @@ style('mesh_federation', 'style');
                     </div>
                 </div>
                 <div class="mf-card-actions">
-                    <button type="button" id="mf-add-peer-btn" class="mf-btn primary" data-i18n="add_peer_btn" data-i18n-tip="add_peer_btn_tip" data-tip="Exchanges Ed25519 public keys with the remote server and adds it to the peer registry">Handshake &amp; Link</button>
+                    <button type="button" id="mf-add-peer-btn" class="mf-btn primary" data-i18n-tip="add_peer_btn_tip" data-tip="Exchanges Ed25519 public keys with the remote server and adds it to the peer registry">
+                        <svg class="mf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                        <span data-i18n="add_peer_btn">Handshake &amp; Link</span>
+                    </button>
                 </div>
             </div>
 
@@ -300,8 +336,18 @@ style('mesh_federation', 'style');
                 <h3 data-i18n="nginx_title">Generated Nginx Reverse-Proxy for Peer DS Routing</h3>
                 <p data-i18n="nginx_desc">Include this snippet in your local site Nginx when using proxy mode.</p>
                 <div class="mf-actions" style="align-items:center; margin-bottom:12px;">
-                    <button type="button" id="mf-refresh-nginx" class="mf-btn" data-i18n="nginx_refresh" data-i18n-tip="nginx_refresh_tip" data-tip="Regenerates map, upstream (keepalive), and location blocks for the current peer list">Refresh Snippet</button>
-                    <button type="button" id="mf-apply-nginx" class="mf-btn primary" data-i18n="nginx_apply" data-i18n-tip="nginx_apply_tip" data-tip="Stages the snippet and applies it to this server's Nginx via privileged helper">Apply to Nginx</button>
+                    <button type="button" id="mf-refresh-nginx" class="mf-btn" data-i18n-tip="nginx_refresh_tip" data-tip="Regenerates map, upstream (keepalive), and location blocks for the current peer list">
+                        <svg class="mf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                        <span data-i18n="nginx_refresh">Refresh Snippet</span>
+                    </button>
+                    <button type="button" id="mf-copy-nginx" class="mf-btn" data-i18n-tip="btn_copy_nginx_tip" data-tip="Copy generated Nginx snippet to clipboard">
+                        <svg class="mf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                        <span data-i18n="btn_copy">Copy</span>
+                    </button>
+                    <button type="button" id="mf-apply-nginx" class="mf-btn primary" data-i18n-tip="nginx_apply_tip" data-tip="Stages the snippet and applies it to this server's Nginx via privileged helper">
+                        <svg class="mf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                        <span data-i18n="nginx_apply">Apply to Nginx</span>
+                    </button>
                     <span id="mf-nginx-apply-status" class="mf-badge" style="white-space:normal;"></span>
                 </div>
                 <div id="mf-nginx-elevate-panel" class="mf-card" style="display:none; margin-top:12px;">
@@ -338,7 +384,10 @@ style('mesh_federation', 'style');
                         <label for="mf-doc-select" data-i18n="docs_select_label">Select a guide or manual</label>
                         <select id="mf-doc-select"></select>
                     </div>
-                    <a id="mf-doc-download" class="mf-btn primary" href="#" download data-i18n="docs_download" data-i18n-tip="docs_download_tip" data-tip="Download the selected guide in Markdown (.md) format">Download .md</a>
+                    <a id="mf-doc-download" class="mf-btn primary" href="#" download data-i18n-tip="docs_download_tip" data-tip="Download the selected guide in Markdown (.md) format">
+                        <svg class="mf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                        <span data-i18n="docs_download">Download .md</span>
+                    </a>
                 </div>
                 <div id="mf-doc-content" class="mf-doc-body" data-i18n="docs_loading">Loading documentation...</div>
             </div>
@@ -346,10 +395,10 @@ style('mesh_federation', 'style');
     <?php endif; ?>
 
     <div id="mf-modal-backdrop" class="mf-modal-backdrop" style="display:none;">
-        <div class="mf-modal">
+        <div id="mf-modal-box" class="mf-modal" role="dialog" aria-modal="true" aria-labelledby="mf-modal-title">
             <div class="mf-modal-header">
                 <h3 id="mf-modal-title"></h3>
-                <button type="button" id="mf-modal-close" class="mf-btn" data-i18n-tip="modal_close_tip" data-tip="Close dialog" aria-label="Close">×</button>
+                <button type="button" id="mf-modal-close" class="mf-btn mf-icon-btn" data-i18n-tip="modal_close_tip" data-tip="Close dialog" aria-label="Close">×</button>
             </div>
             <div id="mf-modal-body" class="mf-modal-body"></div>
         </div>

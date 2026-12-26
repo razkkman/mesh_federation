@@ -62,16 +62,24 @@
             no_shares: 'No shares',
             del_share_title: 'Remove share',
             no_resources: 'No published or shared resources',
-            btn_open_oo: 'Open in OnlyOffice',
+            btn_open_oo: 'Open',
             btn_open_oo_tip: 'Opens the unified federated OnlyOffice session on the current Active Master server',
             btn_download: 'Download',
             btn_download_tip: 'Download the synced local replica directly (streamed)',
-            btn_open_files: 'Open in Files',
+            btn_open_files: 'Files',
             btn_open_files_tip: 'Open this folder in Nextcloud Files (built-in PDF/image/text viewer)',
             mode_onlyoffice: 'OnlyOffice',
             mode_file_sync: 'File Sync',
             btn_share: 'Share',
             btn_share_tip: 'Sends a replica and access permissions to a user or group on the target server (into /Federation)',
+            btn_more_tip: 'More actions (Handoff, Branch, Audit Log, Failover, Delete)',
+            btn_copy: 'Copy',
+            btn_copied: 'Copied',
+            btn_copy_token_tip: 'Copy bootstrap token to clipboard',
+            btn_copy_uid_tip: 'Copy full Node UID to clipboard',
+            btn_copy_nginx_tip: 'Copy generated Nginx snippet to clipboard',
+            confirm_title_danger: 'Confirm Action',
+            confirm_ok: 'Confirm',
             btn_failover: 'Failover',
             btn_failover_tip: 'Checks Active Master availability and promotes a standby node by quorum if needed',
             btn_delete: 'Delete',
@@ -110,7 +118,7 @@
             share_expires: 'Expiration Date (optional)',
             folders_title: 'Mesh Folder Sync (Auto-Publish Subfolder)',
             folders_path_label: 'Folder path (e.g. /TeamShared)',
-            folders_publish_btn: 'Watch & Sync Folder',
+            folders_publish_btn: 'Add Folder',
             folders_publish_tip: 'Register this subfolder to auto-publish existing and new files to the selected peer/principal',
             del_folder_tip: 'Stop watching this folder (already published files stay in Mesh)',
             folder_deleted: 'Folder removed from Mesh Folder Sync',
@@ -120,7 +128,7 @@
             folders_published_ok: 'Folder registered ({count} new files synced)',
             btn_resolve_conflict: 'Resolve Conflict',
             btn_resolve_conflict_tip: 'Inspect the conflicting copy, download either version, and choose which one to keep',
-            btn_retry_sync: 'Retry Sync',
+            btn_retry_sync: 'Retry',
             btn_retry_sync_tip: 'Immediately retry pending replication queue items for this file',
             btn_handoff: 'Handoff',
             btn_handoff_tip: 'Gracefully transfer Active Master role to another synced participant before maintenance',
@@ -281,17 +289,17 @@
 
             // Editor page
             ed_loading: 'Loading document...',
-            ed_forcesave: 'ForceSave Now',
+            ed_forcesave: 'ForceSave',
             ed_forcesave_tip: 'Forces DocumentServer to flush in-memory edits to disk and replicate to peers immediately',
-            ed_failover: 'Check / Take Over Master',
+            ed_failover: 'Failover',
             ed_failover_tip: 'Checks current Master availability and promotes a standby Master by quorum if needed',
-            ed_branch: 'Autonomous Branch',
+            ed_branch: 'Branch',
             ed_branch_tip: 'Creates an independent local copy of the document to edit without quorum during network split',
             ed_refresh: 'Refresh',
             ed_refresh_tip: 'Reloads editor session and refreshes document status',
-            ed_back_mesh: 'Back to Mesh',
+            ed_back_mesh: 'Mesh',
             ed_back_mesh_tip: 'Return to Mesh Federation control panel',
-            ed_back_files: 'Back to Files',
+            ed_back_files: 'Files',
             ed_back_files_tip: 'Return to Nextcloud Files',
             ed_admin_only_tip: 'Administrators only',
             ed_master_unreachable_admin: 'Active Master unreachable ({err}). Use "Check / Take Over Master" or "Autonomous Branch".',
@@ -366,17 +374,25 @@
             no_shares: 'Нет шар',
             del_share_title: 'Удалить шару',
             no_resources: 'Нет опубликованных или расшаренных ресурсов',
-            btn_open_oo: 'Открыть в OnlyOffice',
+            btn_open_oo: 'Открыть',
             btn_open_oo_tip: 'Открывает единую федеративную сессию OnlyOffice на текущем Active Master-сервере',
             btn_download: 'Скачать',
             btn_download_tip: 'Скачать локальную синхронизированную копию файла (потоково)',
-            btn_open_files: 'В Файлы',
+            btn_open_files: 'Файлы',
             btn_open_files_tip: 'Открыть папку в Nextcloud Files (встроенный просмотрщик PDF, изображений и текста)',
             mode_onlyoffice: 'OnlyOffice',
             mode_file_sync: 'File Sync',
             btn_share: 'Поделиться',
             btn_share_tip: 'Отправляет копию документа и права доступа пользователю или группе на выбранном сервере (в папку Federation)',
-            btn_failover: 'Failover',
+            btn_more_tip: 'Другие действия (передача Master, ветка, история, перехват, удаление)',
+            btn_copy: 'Копировать',
+            btn_copied: 'Скопировано',
+            btn_copy_token_tip: 'Скопировать bootstrap-токен в буфер обмена',
+            btn_copy_uid_tip: 'Скопировать полный Node UID в буфер обмена',
+            btn_copy_nginx_tip: 'Скопировать сгенерированный конфиг Nginx в буфер обмена',
+            confirm_title_danger: 'Подтверждение действия',
+            confirm_ok: 'Подтвердить',
+            btn_failover: 'Перехват',
             btn_failover_tip: 'Проверяет доступность Active Master и при сбое переключает роль Master на резервный узел по кворуму',
             btn_delete: 'Удалить',
             btn_delete_tip: 'Удаляет ресурс из Mesh Federation и отзывает все шары (исходный файл на Origin сохраняется)',
@@ -414,7 +430,7 @@
             share_expires: 'Срок действия (необязательно)',
             folders_title: 'Синхронизация папок (автопубликация)',
             folders_path_label: 'Путь папки (например /TeamShared)',
-            folders_publish_btn: 'Отслеживать и синхронизировать папку',
+            folders_publish_btn: 'Добавить папку',
             folders_publish_tip: 'Зарегистрировать подпапку для автопубликации текущих и новых файлов выбранному пиру/получателю',
             del_folder_tip: 'Остановить отслеживание папки (уже опубликованные файлы останутся в Mesh)',
             folder_deleted: 'Папка удалена из автосинхронизации',
@@ -424,7 +440,7 @@
             folders_published_ok: 'Папка добавлена (синхронизировано новых файлов: {count})',
             btn_resolve_conflict: 'Конфликт',
             btn_resolve_conflict_tip: 'Сравнить конфликтную копию с основной, скачать любую версию и выбрать, какую оставить',
-            btn_retry_sync: 'Повторить sync',
+            btn_retry_sync: 'Повторить',
             btn_retry_sync_tip: 'Немедленно повторить доставку отложенных обновлений этого файла пирам',
             btn_handoff: 'Передать Master',
             btn_handoff_tip: 'Плавно передать роль Active Master другому синхронизированному узлу (например, перед обслуживанием)',
@@ -585,17 +601,17 @@
 
             // Editor page
             ed_loading: 'Загрузка документа...',
-            ed_forcesave: 'ForceSave сейчас',
+            ed_forcesave: 'ForceSave',
             ed_forcesave_tip: 'Принудительно сбрасывает текущие правки из памяти DocumentServer на диск и запускает репликацию пирам',
-            ed_failover: 'Проверить / Перехватить Master',
+            ed_failover: 'Перехват',
             ed_failover_tip: 'Проверяет доступность текущего Master и при необходимости перехватывает роль Master по кворуму',
-            ed_branch: 'Автономная ветка',
+            ed_branch: 'Ветка',
             ed_branch_tip: 'Создаёт независимую локальную копию документа для работы без кворума при разрыве связи',
             ed_refresh: 'Обновить',
             ed_refresh_tip: 'Перезагружает сессию редактора и обновляет статус документа',
-            ed_back_mesh: 'Назад в Mesh',
+            ed_back_mesh: 'Mesh',
             ed_back_mesh_tip: 'Возврат в панель управления Mesh Federation',
-            ed_back_files: 'Назад в Файлы',
+            ed_back_files: 'Файлы',
             ed_back_files_tip: 'Возврат в раздел Файлы Nextcloud',
             ed_admin_only_tip: 'Доступно только администраторам',
             ed_master_unreachable_admin: 'Active Master недоступен ({err}). Используйте «Проверить / Перехватить Master» или «Автономная ветка».',
@@ -726,6 +742,10 @@
         }
 
         function positionTip(target) {
+            if (target.getAttribute('aria-expanded') === 'true') {
+                hideTip();
+                return;
+            }
             const text = target.getAttribute('data-tip');
             if (!text) {
                 hideTip();
@@ -773,8 +793,10 @@
         });
         document.addEventListener('focusout', hideTip);
         document.addEventListener('mousedown', hideTip);
+        document.addEventListener('click', hideTip);
         window.addEventListener('scroll', hideTip, true);
         window.addEventListener('resize', hideTip);
+        window.__mfHideTip = hideTip;
     }
 
     if (document.readyState === 'loading') {
@@ -789,5 +811,10 @@
         t,
         applyDom,
         mountLangSwitch,
+        hideTip: () => {
+            if (typeof window.__mfHideTip === 'function') {
+                window.__mfHideTip();
+            }
+        },
     };
 })();
