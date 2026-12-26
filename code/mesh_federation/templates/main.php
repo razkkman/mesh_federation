@@ -9,7 +9,7 @@ style('mesh_federation', 'style');
 ?>
 <div id="mf-app" class="mf-container" data-is-admin="<?php p($_['isAdmin'] ? '1' : '0'); ?>">
     <div class="mf-header">
-        <div>
+        <div class="mf-header-title">
             <h2 data-i18n="app_title">Mesh Federation — Collaborative Documents (N-Node Network)</h2>
             <div id="mf-local-summary" data-i18n="loading_node_status">Loading node status...</div>
         </div>
@@ -26,7 +26,10 @@ style('mesh_federation', 'style');
         </div>
     </div>
 
-    <div id="mf-alert" class="mf-card" style="display:none;"></div>
+    <div id="mf-alert" class="mf-card mf-alert" style="display:none;" role="status">
+        <span id="mf-alert-text" class="mf-alert-text"></span>
+        <button type="button" id="mf-alert-close" class="mf-btn" data-i18n-tip="modal_close_tip" data-tip="Close" aria-label="Close">×</button>
+    </div>
 
     <section id="mf-tab-resources" class="mf-tab-panel">
         <div class="mf-card">
@@ -34,7 +37,7 @@ style('mesh_federation', 'style');
             <div class="mf-grid-2">
                 <div class="mf-field">
                     <label for="mf-local-file-select" data-i18n="publish_file_label">File from your storage</label>
-                    <input type="search" id="mf-local-file-filter" data-i18n-placeholder="publish_file_filter_ph" placeholder="Filter by folder or filename..." autocomplete="off">
+                    <input type="search" id="mf-local-file-filter" data-i18n-placeholder="publish_file_filter_ph" data-i18n-tip="publish_filter_tip" placeholder="Filter by folder or filename..." autocomplete="off">
                     <select id="mf-local-file-select"></select>
                 </div>
                 <div class="mf-field">
@@ -47,27 +50,31 @@ style('mesh_federation', 'style');
                     <small id="mf-failover-hint" style="opacity: 0.85; line-height: 1.35;"></small>
                 </div>
             </div>
-            <button type="button" id="mf-publish-btn" class="mf-btn primary" data-i18n="publish_btn" data-i18n-tip="publish_btn_tip" data-tip="Registers the selected file in Mesh Federation and makes this server its Active Master for co-editing">Publish to Mesh</button>
+            <div class="mf-card-actions">
+                <button type="button" id="mf-publish-btn" class="mf-btn primary" data-i18n="publish_btn" data-i18n-tip="publish_btn_tip" data-tip="Registers the selected file in Mesh Federation and makes this server its Active Master for co-editing">Publish to Mesh</button>
+            </div>
         </div>
 
         <div class="mf-card">
             <h3 data-i18n="resources_title">Available Federated Documents</h3>
             <div class="mf-field" style="max-width:420px; margin-bottom:10px;">
-                <input type="search" id="mf-resources-filter" data-i18n-placeholder="resources_filter_ph" placeholder="Filter federated files..." autocomplete="off">
+                <input type="search" id="mf-resources-filter" data-i18n-placeholder="resources_filter_ph" data-i18n-tip="resources_filter_tip" placeholder="Filter federated files..." autocomplete="off">
             </div>
-            <table class="mf-table mf-table-resources">
-                <thead>
-                <tr>
-                    <th data-i18n="col_file">File</th>
-                    <th data-i18n="col_master">Active Master</th>
-                    <th data-i18n="col_epoch_rev">Epoch / Rev</th>
-                    <th data-i18n="col_status">Status</th>
-                    <th data-i18n="col_shares">Access (Shares)</th>
-                    <th data-i18n="col_actions">Actions</th>
-                </tr>
-                </thead>
-                <tbody id="mf-resources-tbody"></tbody>
-            </table>
+            <div class="mf-table-wrap">
+                <table class="mf-table mf-table-resources">
+                    <thead>
+                    <tr>
+                        <th data-i18n="col_file">File</th>
+                        <th data-i18n="col_master">Active Master</th>
+                        <th data-i18n="col_epoch_rev">Epoch / Rev</th>
+                        <th data-i18n="col_status">Status</th>
+                        <th data-i18n="col_shares">Access (Shares)</th>
+                        <th data-i18n="col_actions">Actions</th>
+                    </tr>
+                    </thead>
+                    <tbody id="mf-resources-tbody"></tbody>
+                </table>
+            </div>
         </div>
 
         <div id="mf-share-panel" class="mf-card" style="display:none;">
@@ -110,7 +117,7 @@ style('mesh_federation', 'style');
                     <input type="datetime-local" id="mf-share-expires">
                 </div>
             </div>
-            <div class="mf-actions">
+            <div class="mf-actions mf-card-actions">
                 <button type="button" id="mf-share-submit" class="mf-btn primary" data-i18n="share_submit" data-i18n-tip="share_submit_tip" data-tip="Creates access permissions, sends the file to the target server, and places it in recipients' /Federation folder">Send Invite &amp; Replica</button>
                 <button type="button" id="mf-share-cancel" class="mf-btn" data-i18n="share_cancel" data-i18n-tip="share_cancel_tip" data-tip="Close share form without sending">Cancel</button>
             </div>
@@ -140,8 +147,10 @@ style('mesh_federation', 'style');
                         <input type="text" id="mf-folder-principal-id" data-i18n-placeholder="share_principal_ph" placeholder="e.g. admin or editors">
                     </div>
                 </div>
-                <button type="button" id="mf-folder-publish-btn" class="mf-btn primary" data-i18n="folders_publish_btn">Watch &amp; Sync Folder</button>
-                <div id="mf-folders-list" style="margin-top:12px;"></div>
+                <div class="mf-card-actions">
+                    <button type="button" id="mf-folder-publish-btn" class="mf-btn primary" data-i18n="folders_publish_btn" data-i18n-tip="folders_publish_tip" data-tip="Register this subfolder to auto-publish existing and new files">Watch &amp; Sync Folder</button>
+                </div>
+                <div id="mf-folders-list" class="mf-folders-list"></div>
             </div>
         <?php endif; ?>
     </section>
@@ -172,13 +181,8 @@ style('mesh_federation', 'style');
                         <input type="password" id="mf-node-ds-jwt" placeholder="supersecret" autocomplete="new-password">
                     </div>
                     <div class="mf-field">
-                        <label data-i18n="local_node_token">Bootstrap Token (for peer pairing)</label>
-                        <div class="mf-inline-select">
-                            <input type="text" id="mf-local-bootstrap-token" readonly>
-                            <button type="button" id="mf-regen-token-btn" class="mf-btn" data-i18n="btn_regen_token">Regenerate</button>
-                            <button type="button" id="mf-rotate-key-btn" class="mf-btn" data-i18n="btn_rotate_key">Rotate Keys</button>
-                        </div>
-                        <small id="mf-token-expiry" class="mf-hint"></small>
+                        <label data-i18n="local_node_retention">Audit log retention (days)</label>
+                        <input type="number" id="mf-node-retention" value="180" min="1" max="3650">
                     </div>
                     <div class="mf-field">
                         <label data-i18n="local_node_temp_dir">Large-file pull temp directory (optional)</label>
@@ -188,9 +192,14 @@ style('mesh_federation', 'style');
                         <label data-i18n="local_node_proxy_ca">CA certificate path for Nginx proxy_ssl_verify (optional)</label>
                         <input type="text" id="mf-node-proxy-ca" placeholder="/etc/ssl/certs/ca.crt">
                     </div>
-                    <div class="mf-field">
-                        <label data-i18n="local_node_retention">Audit log retention (days)</label>
-                        <input type="number" id="mf-node-retention" value="180" min="1" max="3650">
+                    <div class="mf-field mf-field-full">
+                        <label data-i18n="local_node_token">Bootstrap Token (for peer pairing)</label>
+                        <div class="mf-inline-select">
+                            <input type="text" id="mf-local-bootstrap-token" readonly>
+                            <button type="button" id="mf-regen-token-btn" class="mf-btn" data-i18n="btn_regen_token" data-i18n-tip="btn_regen_token_tip" data-tip="Generate a new bootstrap token with a 1-hour TTL">Regenerate</button>
+                            <button type="button" id="mf-rotate-key-btn" class="mf-btn" data-i18n="btn_rotate_key" data-i18n-tip="btn_rotate_key_tip" data-tip="Generate a new Ed25519 keypair and notify linked peers">Rotate Keys</button>
+                        </div>
+                        <small id="mf-token-expiry" class="mf-hint"></small>
                     </div>
                 </div>
                 <div id="mf-http-warning" class="mf-warn-banner" style="display:none;" data-i18n="warn_plaintext_http"></div>
@@ -230,7 +239,9 @@ style('mesh_federation', 'style');
                         <input type="text" id="mf-peer-groups" placeholder="editors, finance">
                     </div>
                 </div>
-                <button type="button" id="mf-add-peer-btn" class="mf-btn primary" data-i18n="add_peer_btn" data-i18n-tip="add_peer_btn_tip" data-tip="Exchanges Ed25519 public keys with the remote server and adds it to the peer registry">Handshake &amp; Link</button>
+                <div class="mf-card-actions">
+                    <button type="button" id="mf-add-peer-btn" class="mf-btn primary" data-i18n="add_peer_btn" data-i18n-tip="add_peer_btn_tip" data-tip="Exchanges Ed25519 public keys with the remote server and adds it to the peer registry">Handshake &amp; Link</button>
+                </div>
             </div>
 
             <div class="mf-card">
@@ -245,19 +256,21 @@ style('mesh_federation', 'style');
 
             <div class="mf-card">
                 <h3 data-i18n="peers_title">Connected Nodes</h3>
-                <table class="mf-table mf-table-peers">
-                    <thead>
-                    <tr>
-                        <th data-i18n="col_peer_name">Name</th>
-                        <th data-i18n="col_peer_uid">Node UID</th>
-                        <th data-i18n="col_peer_url">Base URL</th>
-                        <th data-i18n="col_peer_mode">DS Mode</th>
-                        <th data-i18n="col_peer_status">Status / Ping</th>
-                        <th data-i18n="col_actions">Actions</th>
-                    </tr>
-                    </thead>
-                    <tbody id="mf-peers-tbody"></tbody>
-                </table>
+                <div class="mf-table-wrap">
+                    <table class="mf-table mf-table-peers">
+                        <thead>
+                        <tr>
+                            <th data-i18n="col_peer_name">Name</th>
+                            <th data-i18n="col_peer_uid">Node UID</th>
+                            <th data-i18n="col_peer_url">Base URL</th>
+                            <th data-i18n="col_peer_mode">DS Mode</th>
+                            <th data-i18n="col_peer_status">Status / Ping</th>
+                            <th data-i18n="col_actions">Actions</th>
+                        </tr>
+                        </thead>
+                        <tbody id="mf-peers-tbody"></tbody>
+                    </table>
+                </div>
             </div>
 
             <div id="mf-peer-edit-panel" class="mf-card" style="display:none;">
@@ -265,7 +278,7 @@ style('mesh_federation', 'style');
                 <input type="hidden" id="mf-peer-edit-uid">
                 <div class="mf-grid-2">
                     <div class="mf-field">
-                        <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                        <label style="display:flex; align-items:center; gap:6px; cursor:pointer; padding-top:20px;">
                             <input type="checkbox" id="mf-peer-edit-discovery">
                             <span data-i18n="peer_edit_allow_discovery">Allow principal discovery (users/groups)</span>
                         </label>
@@ -275,9 +288,9 @@ style('mesh_federation', 'style');
                         <input type="text" id="mf-peer-edit-groups" placeholder="editors, finance">
                     </div>
                 </div>
-                <div class="mf-actions">
-                    <button type="button" id="mf-peer-edit-save" class="mf-btn primary" data-i18n="btn_save">Save</button>
-                    <button type="button" id="mf-peer-edit-cancel" class="mf-btn" data-i18n="share_cancel">Cancel</button>
+                <div class="mf-actions mf-card-actions">
+                    <button type="button" id="mf-peer-edit-save" class="mf-btn primary" data-i18n="btn_save" data-i18n-tip="btn_save_tip" data-tip="Save changes">Save</button>
+                    <button type="button" id="mf-peer-edit-cancel" class="mf-btn" data-i18n="share_cancel" data-i18n-tip="btn_cancel_tip" data-tip="Cancel without saving">Cancel</button>
                 </div>
             </div>
         </section>
@@ -286,9 +299,11 @@ style('mesh_federation', 'style');
             <div class="mf-card">
                 <h3 data-i18n="nginx_title">Generated Nginx Reverse-Proxy for Peer DS Routing</h3>
                 <p data-i18n="nginx_desc">Include this snippet in your local site Nginx when using proxy mode.</p>
-                <button type="button" id="mf-refresh-nginx" class="mf-btn" data-i18n="nginx_refresh" data-i18n-tip="nginx_refresh_tip" data-tip="Regenerates map, upstream (keepalive), and location blocks for the current peer list">Refresh Snippet</button>
-                <button type="button" id="mf-apply-nginx" class="mf-btn primary" data-i18n="nginx_apply" data-i18n-tip="nginx_apply_tip" data-tip="Stages the snippet and applies it to this server's Nginx via privileged helper">Apply to Nginx</button>
-                <span id="mf-nginx-apply-status" class="mf-badge"></span>
+                <div class="mf-actions" style="align-items:center; margin-bottom:12px;">
+                    <button type="button" id="mf-refresh-nginx" class="mf-btn" data-i18n="nginx_refresh" data-i18n-tip="nginx_refresh_tip" data-tip="Regenerates map, upstream (keepalive), and location blocks for the current peer list">Refresh Snippet</button>
+                    <button type="button" id="mf-apply-nginx" class="mf-btn primary" data-i18n="nginx_apply" data-i18n-tip="nginx_apply_tip" data-tip="Stages the snippet and applies it to this server's Nginx via privileged helper">Apply to Nginx</button>
+                    <span id="mf-nginx-apply-status" class="mf-badge" style="white-space:normal;"></span>
+                </div>
                 <div id="mf-nginx-elevate-panel" class="mf-card" style="display:none; margin-top:12px;">
                     <h4 data-i18n="nginx_elevate_title">One-Time Nginx Helper Setup (OS Admin Confirmation Required)</h4>
                     <p style="font-size:13px; opacity:0.9; margin-bottom:10px;" data-i18n="nginx_elevate_desc">
@@ -304,9 +319,9 @@ style('mesh_federation', 'style');
                             <input type="password" id="mf-os-password" data-i18n-placeholder="nginx_os_pass_ph" placeholder="password for su / sudo" autocomplete="new-password">
                         </div>
                     </div>
-                    <div class="mf-actions">
-                        <button type="button" id="mf-nginx-elevate-submit" class="mf-btn primary" data-i18n="nginx_elevate_submit">Install Helper &amp; Apply to Nginx</button>
-                        <button type="button" id="mf-nginx-elevate-cancel" class="mf-btn" data-i18n="share_cancel">Cancel</button>
+                    <div class="mf-actions mf-card-actions">
+                        <button type="button" id="mf-nginx-elevate-submit" class="mf-btn primary" data-i18n="nginx_elevate_submit" data-i18n-tip="nginx_elevate_submit_tip" data-tip="Install mf-nginx-apply once using your OS sudo password and apply Nginx config">Install Helper &amp; Apply to Nginx</button>
+                        <button type="button" id="mf-nginx-elevate-cancel" class="mf-btn" data-i18n="share_cancel" data-i18n-tip="btn_cancel_tip" data-tip="Cancel without saving">Cancel</button>
                     </div>
                     <p style="font-size:12px; opacity:0.8; margin-top:10px;">
                         <span data-i18n="nginx_elevate_ssh_alt">One-command SSH alternative:</span> <code id="mf-nginx-installer-cmd"></code>
@@ -334,7 +349,7 @@ style('mesh_federation', 'style');
         <div class="mf-modal">
             <div class="mf-modal-header">
                 <h3 id="mf-modal-title"></h3>
-                <button type="button" id="mf-modal-close" class="mf-btn">×</button>
+                <button type="button" id="mf-modal-close" class="mf-btn" data-i18n-tip="modal_close_tip" data-tip="Close dialog" aria-label="Close">×</button>
             </div>
             <div id="mf-modal-body" class="mf-modal-body"></div>
         </div>
