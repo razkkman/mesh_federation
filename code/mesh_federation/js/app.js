@@ -49,9 +49,16 @@
 
     function showAlert(msg, isError = false) {
         const box = document.getElementById('mf-alert');
-        box.style.display = 'block';
-        box.style.borderColor = isError ? '#dc2626' : '#16a34a';
-        box.textContent = msg;
+        const textEl = document.getElementById('mf-alert-text');
+        if (!box) return;
+        box.style.display = 'flex';
+        box.classList.toggle('err', Boolean(isError));
+        box.classList.toggle('ok', !isError);
+        if (textEl) {
+            textEl.textContent = msg;
+        } else {
+            box.textContent = msg;
+        }
     }
 
     function esc(str) {
@@ -90,6 +97,7 @@
         }
         if (localFilesCache) renderLocalFiles(localFilesCache);
         if (resourcesCache) renderResources(resourcesCache);
+        if (isAdmin) loadFolders();
         if (nginxStatusCache) renderNginxApplyStatus(nginxStatusCache);
         const sharePeer = document.getElementById('mf-share-peer');
         if (sharePeer && sharePeer.value && principalsCache[sharePeer.value]) {
@@ -218,16 +226,18 @@
                 <td><code>${esc(n.node_uid)}</code></td>
                 <td>${esc(n.base_url)}</td>
                 <td>
-                    <select class="mf-mode-select" data-uid="${esc(n.node_uid)}">
+                    <select class="mf-mode-select" data-uid="${esc(n.node_uid)}" data-tip="${esc(t('peer_mode_tip'))}">
                         <option value="proxy" ${link.connection_mode === 'proxy' ? 'selected' : ''}>proxy</option>
                         <option value="direct" ${link.connection_mode === 'direct' ? 'selected' : ''}>direct</option>
                     </select>
                 </td>
                 <td><span class="mf-badge ${esc(n.status)}">${esc(n.status)} (${esc(link.latency_ms)} ms)</span></td>
-                <td class="mf-actions">
-                    <button type="button" class="mf-btn mf-probe-btn" data-uid="${esc(n.node_uid)}" data-tip="${esc(t('probe_btn_tip'))}">${esc(t('btn_probe'))}</button>
-                    <button type="button" class="mf-btn mf-edit-peer-btn" data-uid="${esc(n.node_uid)}" data-name="${esc(n.display_name)}">${esc(t('btn_discovery'))}</button>
-                    <button type="button" class="mf-btn danger mf-del-peer-btn" data-uid="${esc(n.node_uid)}" data-tip="${esc(t('del_peer_btn_tip'))}">${esc(t('btn_delete'))}</button>
+                <td>
+                    <div class="mf-actions">
+                        <button type="button" class="mf-btn mf-probe-btn" data-uid="${esc(n.node_uid)}" data-tip="${esc(t('probe_btn_tip'))}">${esc(t('btn_probe'))}</button>
+                        <button type="button" class="mf-btn mf-edit-peer-btn" data-uid="${esc(n.node_uid)}" data-name="${esc(n.display_name)}" data-tip="${esc(t('btn_discovery_tip'))}">${esc(t('btn_discovery'))}</button>
+                        <button type="button" class="mf-btn danger mf-del-peer-btn" data-uid="${esc(n.node_uid)}" data-tip="${esc(t('del_peer_btn_tip'))}">${esc(t('btn_delete'))}</button>
+                    </div>
                 </td>
             </tr>`;
         }).join('') || `<tr><td colspan="6">${esc(t('no_peers'))}</td></tr>`;
@@ -499,7 +509,7 @@
                 const pName = nodeNameByUid[p.node_uid] || (p.node_uid || '').slice(0, 6);
                 const qItem = queueByPeer[p.node_uid];
                 if (qItem && Number(qItem.attempts) > 0) {
-                    return `<span class="mf-sync-chip warn" title="${esc(qItem.last_error || '')}">${esc(pName)} ⚠ ${esc(qItem.attempts)}</span>`;
+                    return `<span class="mf-sync-chip warn" data-tip="${esc(qItem.last_error || '')}">${esc(pName)} ⚠ ${esc(qItem.attempts)}</span>`;
                 }
                 if (qItem || (Number(p.synced_revision) < Number(r.revision) && r.state === 'syncing')) {
                     return `<span class="mf-sync-chip pending">${esc(pName)} ⏳ r${esc(p.synced_revision)}</span>`;
@@ -515,7 +525,7 @@
                     : '';
                 return `<span class="mf-badge mf-share-pill">
                     <span>${esc(nName)}: ${esc(s.principal_type)}:${esc(s.principal_id)} (${permLabel}${esc(expTag)})</span>
-                    <button type="button" class="mf-del-share-btn" data-uid="${esc(r.resource_uid)}" data-share-id="${esc(s.id)}" title="${esc(t('del_share_title'))}">×</button>
+                    <button type="button" class="mf-del-share-btn" data-uid="${esc(r.resource_uid)}" data-share-id="${esc(s.id)}" data-tip="${esc(t('del_share_title'))}" aria-label="${esc(t('del_share_title'))}">×</button>
                 </span>`;
             }).join('') || `<span style="opacity:0.65;">${esc(t('no_shares'))}</span>`;
             const typeBadge = `<span class="mf-badge ${isOffice ? 'type-oo' : 'type-sync'}">${esc(t(isOffice ? 'mode_onlyoffice' : 'mode_file_sync'))}</span>`;
@@ -524,13 +534,17 @@
                 : `<a class="mf-btn primary" href="${esc(downloadHref)}" data-tip="${esc(t('btn_download_tip'))}">${esc(t('btn_download'))}</a>
                    <a class="mf-btn" href="${esc(filesHref)}" data-tip="${esc(t('btn_open_files_tip'))}">${esc(t('btn_open_files'))}</a>`;
             const conflictBtn = r.state === 'conflict'
-                ? `<button type="button" class="mf-btn danger mf-conflict-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}">${esc(t('btn_resolve_conflict'))}</button>`
+                ? `<button type="button" class="mf-btn danger mf-conflict-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}" data-tip="${esc(t('btn_resolve_conflict_tip'))}">${esc(t('btn_resolve_conflict'))}</button>`
                 : '';
             const retryBtn = ((r.sync_queue || []).length > 0 || r.state === 'syncing')
-                ? `<button type="button" class="mf-btn mf-retry-sync-btn" data-uid="${esc(r.resource_uid)}">${esc(t('btn_retry_sync'))}</button>`
+                ? `<button type="button" class="mf-btn mf-retry-sync-btn" data-uid="${esc(r.resource_uid)}" data-tip="${esc(t('btn_retry_sync_tip'))}">${esc(t('btn_retry_sync'))}</button>`
                 : '';
             return `<tr>
-                <td><strong>${esc(r.file_name)}</strong> ${typeBadge}<br><small>${esc(r.local_path)}</small><div class="mf-sync-chips">${peerChips}</div></td>
+                <td>
+                    <div class="mf-file-title"><strong>${esc(r.file_name)}</strong>${typeBadge}</div>
+                    <small class="mf-file-path">${esc(r.local_path)}</small>
+                    <div class="mf-sync-chips">${peerChips}</div>
+                </td>
                 <td>${masterLabel}</td>
                 <td>e${esc(r.epoch)} / r${esc(r.revision)}</td>
                 <td><span class="mf-badge ${esc(r.state)}">${esc(r.state)}</span></td>
@@ -541,9 +555,9 @@
                         ${conflictBtn}
                         ${retryBtn}
                         <button type="button" class="mf-btn mf-open-share-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}" data-tip="${esc(t('btn_share_tip'))}">${esc(t('btn_share'))}</button>
-                        <button type="button" class="mf-btn mf-handoff-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}">${esc(t('btn_handoff'))}</button>
-                        <button type="button" class="mf-btn mf-branch-btn" data-uid="${esc(r.resource_uid)}">${esc(t('btn_branch'))}</button>
-                        <button type="button" class="mf-btn mf-audit-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}">${esc(t('btn_audit'))}</button>
+                        <button type="button" class="mf-btn mf-handoff-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}" data-tip="${esc(t('btn_handoff_tip'))}">${esc(t('btn_handoff'))}</button>
+                        <button type="button" class="mf-btn mf-branch-btn" data-uid="${esc(r.resource_uid)}" data-tip="${esc(t('btn_branch_tip'))}">${esc(t('btn_branch'))}</button>
+                        <button type="button" class="mf-btn mf-audit-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}" data-tip="${esc(t('btn_audit_tip'))}">${esc(t('btn_audit'))}</button>
                         <button type="button" class="mf-btn mf-failover-btn" data-uid="${esc(r.resource_uid)}" data-tip="${esc(t('btn_failover_tip'))}">${esc(t('btn_failover'))}</button>
                         <button type="button" class="mf-btn danger mf-del-resource-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}" data-tip="${esc(t('btn_delete_tip'))}">${esc(t('btn_delete'))}</button>
                     </div>
@@ -612,7 +626,7 @@
                         <td>${esc(a.actor_user)}</td>
                         <td><code>${esc(JSON.stringify(a.details || {}))}</code></td>
                     </tr>`).join('') || `<tr><td colspan="5">${esc(t('audit_empty'))}</td></tr>`;
-                    openModal(t('audit_modal_title', { name: btn.dataset.name }), `<table class="mf-table"><thead><tr><th>Time</th><th>Event</th><th>Node</th><th>User</th><th>Details</th></tr></thead><tbody>${rows}</tbody></table>`);
+                    openModal(t('audit_modal_title', { name: btn.dataset.name }), `<div class="mf-table-wrap"><table class="mf-table mf-table-audit"><thead><tr><th>${esc(t('audit_col_time'))}</th><th>${esc(t('audit_col_event'))}</th><th>${esc(t('audit_col_node'))}</th><th>${esc(t('audit_col_user'))}</th><th>${esc(t('audit_col_details'))}</th></tr></thead><tbody>${rows}</tbody></table></div>`);
                 } catch (e) {
                     showAlert(e.message, true);
                 }
@@ -622,10 +636,15 @@
         tbody.querySelectorAll('.mf-handoff-btn').forEach((btn) => {
             btn.addEventListener('click', () => {
                 const resObj = (resourcesCache || []).find((x) => x.resource_uid === btn.dataset.uid);
-                const opts = ((resObj && resObj.peers) || []).map((p) => `<option value="${esc(p.node_uid)}">${esc(nodeNameByUid[p.node_uid] || p.node_uid)} (r${esc(p.synced_revision)})</option>`).join('');
+                const peers = ((resObj && resObj.peers) || []).filter((p) => p.node_uid !== (resObj && resObj.active_master_uid));
+                if (!peers.length) {
+                    openModal(t('handoff_modal_title', { name: btn.dataset.name }), `<p class="mf-hint">${esc(t('handoff_no_peers'))}</p>`);
+                    return;
+                }
+                const opts = peers.map((p) => `<option value="${esc(p.node_uid)}">${esc(nodeNameByUid[p.node_uid] || p.node_uid)} (r${esc(p.synced_revision)})</option>`).join('');
                 const bodyEl = openModal(t('handoff_modal_title', { name: btn.dataset.name }), `
                     <div class="mf-field"><label>${esc(t('handoff_target_label'))}</label><select id="mf-handoff-target">${opts}</select></div>
-                    <div class="mf-actions"><button type="button" id="mf-handoff-confirm" class="mf-btn primary">${esc(t('btn_handoff'))}</button></div>
+                    <div class="mf-actions mf-card-actions"><button type="button" id="mf-handoff-confirm" class="mf-btn primary" data-tip="${esc(t('btn_handoff_confirm_tip'))}">${esc(t('btn_handoff'))}</button></div>
                 `);
                 const go = bodyEl && bodyEl.querySelector('#mf-handoff-confirm');
                 if (go) {
@@ -657,9 +676,9 @@
                         <p><strong>${esc(t('conflict_local_label'))}:</strong> ${esc(info.local_file ? info.local_file.path : '-')} (${esc(localSize)} B) <a href="${esc(locDl)}">${esc(t('btn_download'))}</a></p>
                         <p><strong>${esc(t('conflict_copy_label'))}:</strong> ${esc(info.conflict_path || '-')} (${esc(confSize)} B) ${info.conflict_file ? `<a href="${esc(confDl)}">${esc(t('btn_download'))}</a>` : ''}</p>
                         <div class="mf-actions" style="margin-top:12px;">
-                            <button type="button" class="mf-btn primary mf-conf-act" data-action="keep_local">${esc(t('conflict_keep_local'))}</button>
-                            ${info.conflict_file ? `<button type="button" class="mf-btn mf-conf-act" data-action="accept_conflict">${esc(t('conflict_accept_copy'))}</button>` : ''}
-                            <button type="button" class="mf-btn mf-conf-act" data-action="dismiss">${esc(t('conflict_dismiss'))}</button>
+                            <button type="button" class="mf-btn primary mf-conf-act" data-action="keep_local" data-tip="${esc(t('conflict_keep_local_tip'))}">${esc(t('conflict_keep_local'))}</button>
+                            ${info.conflict_file ? `<button type="button" class="mf-btn mf-conf-act" data-action="accept_conflict" data-tip="${esc(t('conflict_accept_copy_tip'))}">${esc(t('conflict_accept_copy'))}</button>` : ''}
+                            <button type="button" class="mf-btn mf-conf-act" data-action="dismiss" data-tip="${esc(t('conflict_dismiss_tip'))}">${esc(t('conflict_dismiss'))}</button>
                         </div>
                     `);
                     bodyEl.querySelectorAll('.mf-conf-act').forEach((ab) => {
@@ -868,7 +887,7 @@
             }
             closeTable();
 
-            const heading = line.match(/^(#{1,3})\s+(.+)$/);
+            const heading = line.match(/^(#{1,4})\s+(.+)$/);
             if (heading) {
                 closeList();
                 const lvl = heading[1].length;
@@ -887,7 +906,13 @@
             closeList();
 
             if (line.startsWith('>')) {
-                out.push(`<blockquote>${formatInlineMd(line.replace(/^>\s?/, ''))}</blockquote>`);
+                const quoteLines = [];
+                while (i < lines.length && lines[i].startsWith('>')) {
+                    quoteLines.push(formatInlineMd(lines[i].replace(/^>\s?/, '')));
+                    i++;
+                }
+                i--;
+                out.push(`<blockquote>${quoteLines.join('<br>')}</blockquote>`);
                 continue;
             }
             if (line.trim() === '') {
@@ -941,7 +966,7 @@
             const data = await api('/api/v1/docs?lang=' + encodeURIComponent(lang));
             const docs = data.docs || [];
             docsLoadedLang = lang;
-            sel.innerHTML = docs.map((d) => `<option value="${esc(d.name)}">${esc(d.title)} (${esc(d.name)})</option>`).join('');
+            sel.innerHTML = docs.map((d) => `<option value="${esc(d.name)}">${esc(String(d.title || '').replace(/`/g, ''))} (${esc(d.name)})</option>`).join('');
             if (docs.length > 0) {
                 const pick = docs.some((d) => d.name === prevSelected) ? prevSelected : docs[0].name;
                 sel.value = pick;
@@ -1063,6 +1088,13 @@
         });
     }
 
+    const alertClose = document.getElementById('mf-alert-close');
+    if (alertClose) {
+        alertClose.addEventListener('click', () => {
+            const box = document.getElementById('mf-alert');
+            if (box) box.style.display = 'none';
+        });
+    }
     const modalClose = document.getElementById('mf-modal-close');
     if (modalClose) modalClose.addEventListener('click', closeModal);
     const modalBg = document.getElementById('mf-modal-backdrop');
@@ -1086,15 +1118,20 @@
                 return;
             }
             box.innerHTML = folders.map((f) => `
-                <div class="mf-badge mf-share-pill" style="margin:3px;">
-                    <span>${esc(f.local_path)} (${esc((f.target_shares || []).length)})</span>
-                    <button type="button" class="mf-del-folder-btn" data-uid="${esc(f.folder_uid)}">×</button>
+                <div class="mf-badge mf-share-pill">
+                    <span>${esc(f.local_path)} · ${esc(t('folder_shares_count', { count: (f.target_shares || []).length }))}</span>
+                    <button type="button" class="mf-del-folder-btn" data-uid="${esc(f.folder_uid)}" data-tip="${esc(t('del_folder_tip'))}" aria-label="${esc(t('del_folder_tip'))}">×</button>
                 </div>
             `).join('');
             box.querySelectorAll('.mf-del-folder-btn').forEach((b) => {
                 b.addEventListener('click', async () => {
-                    await api('/api/v1/folders/' + encodeURIComponent(b.dataset.uid), 'DELETE');
-                    loadFolders();
+                    try {
+                        await api('/api/v1/folders/' + encodeURIComponent(b.dataset.uid), 'DELETE');
+                        showAlert(t('folder_deleted'));
+                        loadFolders();
+                    } catch (e) {
+                        showAlert(e.message, true);
+                    }
                 });
             });
         } catch (_) {
