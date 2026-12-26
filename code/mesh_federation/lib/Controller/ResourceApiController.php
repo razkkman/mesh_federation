@@ -134,7 +134,13 @@ class ResourceApiController extends Controller {
             );
             return new DataResponse(['shared' => true, 'remote' => $resp]);
         } catch (\Throwable $e) {
-            return new DataResponse(['error' => $e->getMessage()], Http::STATUS_BAD_GATEWAY);
+            $msg = $e->getMessage();
+            $isClientError = str_starts_with($msg, 'Local user not found:')
+                || str_starts_with($msg, 'Local group not found:')
+                || str_starts_with($msg, 'Invalid principal_type:')
+                || str_starts_with($msg, 'Resource not found:')
+                || str_starts_with($msg, 'Target node not found:');
+            return new DataResponse(['error' => $msg], $isClientError ? Http::STATUS_BAD_REQUEST : Http::STATUS_BAD_GATEWAY);
         }
     }
 
@@ -232,9 +238,16 @@ class ResourceApiController extends Controller {
             if ($res->getLocalFileId() > 0) {
                 $byFileId[(string)$res->getLocalFileId()] = $uid;
             }
-            $byPath['/Federation/' . basename($res->getFileName())] = $uid;
+            $localPathNorm = '/' . ltrim($res->getLocalPath(), '/');
             if ($res->getOwnerUser() === $userId && $res->getLocalPath() !== '') {
-                $byPath['/' . ltrim($res->getLocalPath(), '/')] = $uid;
+                $byPath[$localPathNorm] = $uid;
+            }
+            if (str_starts_with($localPathNorm, '/Federation/') || str_starts_with($localPathNorm, '/MeshFederation/')) {
+                $byPath[$localPathNorm] = $uid;
+            }
+            $fallbackPath = '/Federation/' . basename($res->getFileName());
+            if (!isset($byPath[$fallbackPath])) {
+                $byPath[$fallbackPath] = $uid;
             }
         }
         return new DataResponse(['by_file_id' => $byFileId, 'by_path' => $byPath]);
@@ -265,6 +278,7 @@ class ResourceApiController extends Controller {
         }
 
         $base = basename($path);
+        $fallbackMatch = null;
         foreach ($this->resourceMapper->findAll() as $res) {
             if (!OnlyofficeService::isOnlyofficeSupported($res->getFileName())) {
                 continue;
@@ -273,10 +287,16 @@ class ResourceApiController extends Controller {
                 continue;
             }
             $resLocal = '/' . ltrim($res->getLocalPath(), '/');
-            if (($res->getOwnerUser() === $userId && $resLocal === $path) ||
-                ($base !== '' && basename($res->getFileName()) === $base && (str_starts_with($path, '/Federation/') || str_starts_with($path, '/MeshFederation/')))) {
+            if (($res->getOwnerUser() === $userId && $resLocal === $path)
+                || ($resLocal === $path && (str_starts_with($path, '/Federation/') || str_starts_with($path, '/MeshFederation/')))) {
                 return new DataResponse(['federated' => true, 'resource_uid' => $res->getResourceUid()]);
             }
+            if ($fallbackMatch === null && $base !== '' && basename($res->getFileName()) === $base && (str_starts_with($path, '/Federation/') || str_starts_with($path, '/MeshFederation/'))) {
+                $fallbackMatch = $res;
+            }
+        }
+        if ($fallbackMatch !== null) {
+            return new DataResponse(['federated' => true, 'resource_uid' => $fallbackMatch->getResourceUid()]);
         }
 
         return new DataResponse(['federated' => false]);
@@ -286,7 +306,13 @@ class ResourceApiController extends Controller {
         try {
             return new DataResponse($this->onlyoffice->triggerForceSave($resourceUid));
         } catch (\Throwable $e) {
-            return new DataResponse(['error' => $e->getMessage()], Http::STATUS_BAD_GATEWAY);
+            $msg = $e->getMessage();
+            $isClientError = str_starts_with($msg, 'Local user not found:')
+                || str_starts_with($msg, 'Local group not found:')
+                || str_starts_with($msg, 'Invalid principal_type:')
+                || str_starts_with($msg, 'Resource not found:')
+                || str_starts_with($msg, 'Target node not found:');
+            return new DataResponse(['error' => $msg], $isClientError ? Http::STATUS_BAD_REQUEST : Http::STATUS_BAD_GATEWAY);
         }
     }
 

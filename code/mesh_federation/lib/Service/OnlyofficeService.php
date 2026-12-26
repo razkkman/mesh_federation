@@ -18,6 +18,7 @@ use OCA\MeshFederation\Db\Share;
 use OCA\MeshFederation\Db\ShareMapper;
 use OCP\Http\Client\IClientService;
 use OCP\IDBConnection;
+use Psr\Log\LoggerInterface;
 use RuntimeException;
 
 class OnlyofficeService {
@@ -46,6 +47,7 @@ class OnlyofficeService {
         private ResourceMapper $resourceMapper,
         private ShareMapper $shareMapper,
         private AuditLogMapper $auditLog,
+        private LoggerInterface $logger,
     ) {}
 
     /**
@@ -134,7 +136,12 @@ class OnlyofficeService {
 
                 return $remoteSession;
             } catch (\Throwable $e) {
-                // Master unreachable -> attempt failover
+                $httpCode = (int)$e->getCode();
+                if (in_array($httpCode, [400, 401, 403, 404, 409, 422], true)) {
+                    throw new RuntimeException($e->getMessage(), $httpCode, $e);
+                }
+
+                // Master unreachable / 5xx -> attempt failover
                 $failoverResult = $this->failover->attemptFailover($resource, $userId, false);
                 if (!empty($failoverResult['switched'])) {
                     return $this->resolveSessionForUser($resourceUid, $userId, $displayName, $groupIds);
@@ -346,65 +353,105 @@ class OnlyofficeService {
             return ['error' => 0];
         }
 
-        if (($status === 2 || $status === 6) && !empty($payload['url'])) {
-            $downloadUrl = $this->rewriteCallbackDownloadUrl((string)$payload['url'], $localNode);
-            $client = $this->httpClient->newClient();
-            $resp = $client->get($downloadUrl, [
-                'timeout' => 30,
-                'verify' => !$this->crypto->isAllowInsecureTls(),
+        if ($status === 3 || $status === 7) {
+            $errLabel = $status === 3 ? 'document_corrupted' : 'document_forcesave_error';
+            $this->logger->error('Mesh Federation: OnlyOffice callback error status', [
+                'resource_uid' => $resourceUid,
+                'status' => $status,
+                'forcesavetype' => $payload['forcesavetype'] ?? null,
             ]);
-            if ($resp->getStatusCode() >= 400) {
-                throw new RuntimeException('Failed to fetch saved document from DS: HTTP ' . $resp->getStatusCode());
-            }
-            $binary = $resp->getBody();
-            $hash = hash('sha256', $binary);
+            $this->auditLog->append($resourceUid, $errLabel, $localNode->getNodeUid(), 'onlyoffice', [
+                'epoch' => $resource->getEpoch(),
+                'revision' => $resource->getRevision(),
+                'status' => $status,
+            ]);
+            return ['error' => 0];
+        }
 
-            $this->db->beginTransaction();
-            try {
-                $fresh = $this->resourceMapper->findByUid($resourceUid);
-                if ($fresh === null || $fresh->getActiveMasterUid() !== $localNode->getNodeUid()) {
-                    $this->db->rollBack();
-                    return ['error' => 1];
-                }
-
-                if (!hash_equals($fresh->getContentHash(), $hash)) {
-                    $written = ReplicationService::runWithWriteEventsSuppressed(
-                        fn () => $this->storage->writeOrCreateFile($fresh->getOwnerUser(), $fresh->getLocalPath(), $binary)
-                    );
-                    $fresh->setLocalFileId($written['file_id']);
-                    $fresh->setRevision($fresh->getRevision() + 1);
-                    $fresh->setContentHash($hash);
-                }
-
-                if ($status === 2) {
-                    // Rotate session nonce after final close so next open gets a fresh document.key
-                    $fresh->setSessionNonce(bin2hex(random_bytes(8)));
-                    $fresh->setState(Resource::STATE_SYNCED);
-                } else {
-                    $fresh->setState(Resource::STATE_EDITING);
-                }
-
-                $fresh->setUpdatedAt(time());
-                $this->resourceMapper->update($fresh);
-
-                $this->auditLog->append($resourceUid, $status === 2 ? 'document_saved' : 'document_forcesaved', $localNode->getNodeUid(), 'onlyoffice', [
-                    'epoch' => $fresh->getEpoch(),
-                    'revision' => $fresh->getRevision(),
-                    'hash' => $hash,
-                    'forcesavetype' => $payload['forcesavetype'] ?? null,
+        if ($status === 2 || $status === 6) {
+            if (empty($payload['url'])) {
+                $this->logger->warning('Mesh Federation: OnlyOffice save callback missing url', [
+                    'resource_uid' => $resourceUid,
+                    'status' => $status,
                 ]);
-                $this->db->commit();
-
-                $this->replication->enqueueReplicationToPeers($fresh);
-                if (function_exists('fastcgi_finish_request')) {
-                    // Respond to DocumentServer immediately before pushing large files to peers
-                    echo json_encode(['error' => 0]);
-                    fastcgi_finish_request();
-                    $this->replication->processReplicationQueue(20);
+                return ['error' => 0];
+            }
+            $downloadUrl = $this->rewriteCallbackDownloadUrl((string)$payload['url'], $localNode);
+            $tmpPath = tempnam(sys_get_temp_dir(), 'mf_cb_');
+            if ($tmpPath === false) {
+                throw new RuntimeException('Failed to allocate temporary file for OnlyOffice callback download.');
+            }
+            try {
+                $client = $this->httpClient->newClient();
+                $resp = $client->get($downloadUrl, [
+                    'sink' => $tmpPath,
+                    'timeout' => 60,
+                    'verify' => !$this->crypto->isAllowInsecureTls(),
+                ]);
+                if ($resp->getStatusCode() >= 400) {
+                    throw new RuntimeException('Failed to fetch saved document from DS: HTTP ' . $resp->getStatusCode());
                 }
-            } catch (\Throwable $e) {
-                $this->db->rollBack();
-                throw $e;
+                $hash = hash_file('sha256', $tmpPath);
+                if ($hash === false) {
+                    throw new RuntimeException('Failed to compute SHA-256 of downloaded OnlyOffice document.');
+                }
+
+                $this->db->beginTransaction();
+                try {
+                    $fresh = $this->resourceMapper->findByUid($resourceUid);
+                    if ($fresh === null || $fresh->getActiveMasterUid() !== $localNode->getNodeUid()) {
+                        $this->db->rollBack();
+                        return ['error' => 1];
+                    }
+
+                    if (!hash_equals($fresh->getContentHash(), $hash)) {
+                        $written = ReplicationService::runWithWriteEventsSuppressed(
+                            fn () => $this->storage->writeFromLocalPath($fresh->getOwnerUser(), $fresh->getLocalPath(), $tmpPath)
+                        );
+                        $fresh->setLocalFileId($written['file_id']);
+                        $fresh->setRevision($fresh->getRevision() + 1);
+                        $fresh->setContentHash($hash);
+                    }
+
+                    if ($status === 2) {
+                        // Rotate session nonce after final close so next open gets a fresh document.key
+                        $fresh->setSessionNonce(bin2hex(random_bytes(8)));
+                        $fresh->setState(Resource::STATE_SYNCED);
+                    } else {
+                        $fresh->setState(Resource::STATE_EDITING);
+                    }
+
+                    $fresh->setUpdatedAt(time());
+                    $this->resourceMapper->update($fresh);
+
+                    $this->auditLog->append($resourceUid, $status === 2 ? 'document_saved' : 'document_forcesaved', $localNode->getNodeUid(), 'onlyoffice', [
+                        'epoch' => $fresh->getEpoch(),
+                        'revision' => $fresh->getRevision(),
+                        'hash' => $hash,
+                        'forcesavetype' => $payload['forcesavetype'] ?? null,
+                    ]);
+                    $this->db->commit();
+
+                    $this->replication->enqueueReplicationToPeers($fresh);
+                    $replication = $this->replication;
+                    register_shutdown_function(static function () use ($replication): void {
+                        if (function_exists('fastcgi_finish_request')) {
+                            @fastcgi_finish_request();
+                        }
+                        @ignore_user_abort(true);
+                        @set_time_limit(0);
+                        try {
+                            $replication->processReplicationQueue(20);
+                        } catch (\Throwable) {
+                            // Retry continues via SyncQueueJob
+                        }
+                    });
+                } catch (\Throwable $e) {
+                    $this->db->rollBack();
+                    throw $e;
+                }
+            } finally {
+                @unlink($tmpPath);
             }
         }
 
@@ -490,7 +537,14 @@ class OnlyofficeService {
         if (!is_array($parts) || empty($parts['path'])) {
             return $downloadUrl;
         }
+        $scheme = strtolower((string)($parts['scheme'] ?? ''));
+        if ($scheme !== '' && !in_array($scheme, ['http', 'https'], true)) {
+            throw new RuntimeException('Unsupported OnlyOffice callback download URL scheme.');
+        }
         $path = preg_replace('#^/mf-ds-proxy/[^/]+#', '', $parts['path']) ?? $parts['path'];
+        if (str_contains($path, '..')) {
+            throw new RuntimeException('Invalid path in OnlyOffice callback download URL.');
+        }
         $query = isset($parts['query']) && $parts['query'] !== '' ? '?' . $parts['query'] : '';
         return $dsInternal . '/' . ltrim($path, '/') . $query;
     }

@@ -745,6 +745,92 @@ def main() -> int:
             except Exception:
                 pass
 
+    # ------------------------------------------------------------------
+    # SCENARIO 11: 0.6.4 Hardening (overlapping R/W + R shares, 400 validation, URL checks, UTF-8 download, S2S isolation)
+    # ------------------------------------------------------------------
+    print("\n[Scenario 11] Testing 0.6.4 hardening (overlapping permissions, 400 validation, URL check, UTF-8 header, S2S non-participant guard)...")
+    s11_file = f"overlap_тест_{ts}.txt"
+    s11_payload = b"overlap permission check v1\n"
+    s11_updated = b"overlap permission check v2\n"
+    s11_cleanup = []
+    try:
+        # 1) Invalid URL rejected with 400
+        st_bad_url, _ = nc1.api("/api/v1/peers", "POST", {
+            "base_url": "file:///etc/passwd",
+            "bootstrap_token": "dummy",
+            "connection_mode": "proxy",
+        })
+        assert st_bad_url == 400, f"Expected 400 for non-http peer URL, got {st_bad_url}"
+
+        # 2) Publish Cyrillic file on Node-1
+        nc1.webdav_put(s11_file, s11_payload)
+        f11 = next(f for f in must_ok(*nc1.api("/api/v1/local-files"), "list s11 file")["files"] if f["name"] == s11_file)
+        uid11 = must_ok(*nc1.api("/api/v1/resources/publish", "POST", {"file_id": f11["id"]}), "publish s11")["resource"]["resource_uid"]
+        s11_cleanup.append((uid11, s11_file))
+
+        # 3) Missing local group returns 400 and does NOT leave a dangling share
+        st_miss, _ = nc1.api(f"/api/v1/resources/{uid11}/share", "POST", {
+            "target_node_uid": n1_uid, "principal_type": "group", "principal_id": f"no_such_grp_{ts}", "permissions": 3,
+        })
+        assert st_miss == 400, f"Expected 400 for missing local group, got {st_miss}"
+        r11_check = next(r for r in must_ok(*nc1.api("/api/v1/resources"), "verify no dangling share")["resources"] if r["resource_uid"] == uid11)
+        assert len(r11_check["shares"]) == 0, f"Dangling share left behind: {r11_check['shares']}"
+
+        # 4) Overlapping permissions: grant R/W directly to tren_user FIRST, then R to group 'tren' (contains tren_user)
+        #    Effective Nextcloud permission MUST remain R/W (not silently downgraded to read-only!).
+        must_ok(*nc1.api(f"/api/v1/resources/{uid11}/share", "POST", {
+            "target_node_uid": n1_uid, "principal_type": "user", "principal_id": "tren_user", "permissions": 3,
+        }), "share s11 R/W to tren_user")
+        must_ok(*nc1.api(f"/api/v1/resources/{uid11}/share", "POST", {
+            "target_node_uid": n1_uid, "principal_type": "group", "principal_id": "tren", "permissions": 1,
+        }), "share s11 R to group tren")
+        nc1_tren_user.webdav_put(f"/Federation/{s11_file}", s11_updated)
+        assert nc1_tren_user.webdav_get(f"/Federation/{s11_file}") == (200, s11_updated)
+
+        # 5) RFC 5987 UTF-8 filename* header on download
+        dl_req11 = urllib.request.Request(
+            f"{nc1.base_url}/index.php/apps/mesh_federation/api/v1/resources/{uid11}/download",
+            headers={"Authorization": nc1.auth_header, "OCS-APIRequest": "true"},
+        )
+        with urllib.request.urlopen(dl_req11, timeout=15) as r11_dl:
+            cd = r11_dl.headers.get("Content-Disposition", "")
+            assert "filename*=UTF-8''" in cd, f"Missing RFC 5987 filename* header in {cd!r}"
+            _ = r11_dl.read()
+
+        # 6) Non-participant peer cannot pull resource over S2S (returns 403)
+        topo1 = must_ok(*nc1.api("/api/v1/topology"), "topo1 for s11")
+        n3_uid = node_uids.get("Node-3", "")
+        if n3_uid and any(l["peer_node_uid"] == n3_uid for l in topo1.get("links", [])):
+            php_probe = (
+                "<?php\n"
+                "require '/var/www/html/lib/base.php';\n"
+                "$c = \\OC::$server->get(\\OCA\\MeshFederation\\Service\\S2sClient::class);\n"
+                "$nm = \\OC::$server->get(\\OCA\\MeshFederation\\Db\\NodeMapper::class);\n"
+                f"$n1 = $nm->findByUid('{n1_uid}');\n"
+                f"try {{ $c->downloadBinary($n1, '/s2s/v1/resources/{uid11}/pull'); echo 'UNEXPECTED_200'; }}\n"
+                "catch (\\Throwable $e) { echo 'CODE:' . $e->getCode(); }\n"
+            )
+            res_p = subprocess.run(
+                ["docker", "compose", "exec", "-T", "nc3-app", "su", "-s", "/bin/sh", "www-data", "-c", "php"],
+                input=php_probe,
+                cwd=BASE_DIR,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            assert "CODE:403" in res_p.stdout, f"Expected S2S 403 for non-participant pull, got {res_p.stdout!r} {res_p.stderr!r}"
+        print("0.6.4 hardening checks passed (overlap R/W+R, 400 validation, URL validation, UTF-8 download, S2S non-participant 403)!")
+    finally:
+        for ruid, fname in s11_cleanup:
+            try:
+                nc1.api(f"/api/v1/resources/{ruid}", "DELETE")
+            except Exception:
+                pass
+            try:
+                nc1.webdav_delete(fname)
+            except Exception:
+                pass
+
     print("\nALL SCENARIO TESTS PASSED.")
     return 0
 

@@ -12,6 +12,7 @@ use OCA\MeshFederation\AppInfo\Application;
 use OCA\MeshFederation\Db\Link;
 use OCA\MeshFederation\Db\LinkMapper;
 use OCA\MeshFederation\Db\NodeMapper;
+use OCA\MeshFederation\Db\SyncQueueMapper;
 use OCA\MeshFederation\Service\NginxApplyService;
 use OCA\MeshFederation\Service\NginxConfigService;
 use OCA\MeshFederation\Service\TopologyService;
@@ -31,6 +32,7 @@ class AdminApiController extends Controller {
         private NginxApplyService $nginxApply,
         private NodeMapper $nodeMapper,
         private LinkMapper $linkMapper,
+        private SyncQueueMapper $syncQueueMapper,
     ) {
         parent::__construct(Application::APP_ID, $request);
     }
@@ -64,6 +66,9 @@ class AdminApiController extends Controller {
         if ($displayName === '' || $baseUrl === '' || $dsPublicUrl === '') {
             return new DataResponse(['error' => 'display_name, base_url, and ds_public_url are required'], Http::STATUS_BAD_REQUEST);
         }
+        if (!$this->isValidHttpUrl($baseUrl) || !$this->isValidHttpUrl($dsPublicUrl) || ($dsInternalUrl !== '' && !$this->isValidHttpUrl($dsInternalUrl))) {
+            return new DataResponse(['error' => 'Invalid URL: base_url, ds_public_url, and ds_internal_url must use http:// or https:// with a host'], Http::STATUS_BAD_REQUEST);
+        }
 
         $node = $this->topology->initLocalNode(
             $displayName,
@@ -89,6 +94,9 @@ class AdminApiController extends Controller {
 
         if ($baseUrl === '' || $token === '') {
             return new DataResponse(['error' => 'base_url and bootstrap_token are required'], Http::STATUS_BAD_REQUEST);
+        }
+        if (!$this->isValidHttpUrl($baseUrl)) {
+            return new DataResponse(['error' => 'Invalid peer base_url: must use http:// or https:// with a host'], Http::STATUS_BAD_REQUEST);
         }
 
         try {
@@ -127,8 +135,18 @@ class AdminApiController extends Controller {
         if ($link !== null) {
             $this->linkMapper->delete($link);
         }
+        $this->syncQueueMapper->deleteByTargetNodeUid($nodeUid);
         $this->nodeMapper->delete($node);
         return new DataResponse(['deleted' => $nodeUid, 'nginx_apply' => $this->nginxApply->applyIfAvailable()]);
+    }
+
+    private function isValidHttpUrl(string $url): bool {
+        if (filter_var($url, FILTER_VALIDATE_URL) === false) {
+            return false;
+        }
+        $scheme = strtolower((string)(parse_url($url, PHP_URL_SCHEME) ?? ''));
+        $host = (string)(parse_url($url, PHP_URL_HOST) ?? '');
+        return in_array($scheme, ['http', 'https'], true) && $host !== '';
     }
 
     public function probePeer(string $nodeUid): DataResponse {

@@ -1,5 +1,6 @@
 """Verify the final ONLYOFFICE save from two federated browser sessions."""
 
+import argparse
 import io
 import time
 from uuid import uuid4
@@ -46,8 +47,11 @@ def edit(page, cell, previous, value):
 
 
 def main():
-    owner = NextcloudClient("http://localhost:8081", "admin", "admin_pass_1")
-    peer = NextcloudClient("http://localhost:8082", "admin", "admin_pass_2")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--base-port", type=int, default=8080)
+    args = parser.parse_args()
+    owner = NextcloudClient(f"http://localhost:{args.base_port + 1}", "admin", "admin_pass_1")
+    peer = NextcloudClient(f"http://localhost:{args.base_port + 2}", "admin", "admin_pass_2")
     user = NextcloudClient(peer.base_url, "user2", "user2_pass_2")
     ensure_local_user(2, user.user, user.password)
     filename = f"close-{uuid4().hex}.xlsx"

@@ -51,12 +51,14 @@ tags: [federation, nextcloud_app, deployment, testing, docker, ubuntu]
      sudo -u www-data php /var/www/nextcloud/occ mesh:nginx:config --maps | sudo tee /etc/nginx/conf.d/mf-maps.conf > /dev/null
      sudo -u www-data php /var/www/nextcloud/occ mesh:nginx:config --locations | sudo tee /etc/nginx/conf.d/mf-locations.inc > /dev/null
 
-     # РАЗОВО: найти файл vhost Nextcloud и подключить .inc внутри server{}
+     # РАЗОВО: найти файл vhost Nextcloud и подключить .inc внутри рабочего HTTPS server{} блока
+     # (не добавляйте include в блок редиректа порта 80 "return 301 https://..."!)
      sudo grep -rl 'nc1.example.com' /etc/nginx/sites-enabled/ /etc/nginx/conf.d/
      sudo grep -q 'mf-locations.inc' /etc/nginx/sites-enabled/nextcloud || \
        sudo sed -i '/server_name .*nc1\.example\.com/a\    include /etc/nginx/conf.d/mf-locations.inc;' /etc/nginx/sites-enabled/nextcloud
      sudo nginx -t && sudo systemctl reload nginx
      ```
+   *(Автоматический установщик `install-nginx-helper.sh` сам выбирает рабочий HTTPS / `fastcgi_pass` блок `server{}`, пропуская блок редиректа с порта 80.)*
    Расширение `.inc` обязательно, чтобы `include /etc/nginx/conf.d/*.conf;` на уровне `http{}` не подхватывал `location`-блоки.
 
 ### Обновление приложения на живых серверах (ВМ, без Docker)

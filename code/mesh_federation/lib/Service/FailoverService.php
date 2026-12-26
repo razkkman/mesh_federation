@@ -28,6 +28,7 @@ class FailoverService {
         private ResourceMapper $resourceMapper,
         private ResourcePeerMapper $peerMapper,
         private AuditLogMapper $auditLog,
+        private CryptoService $crypto,
     ) {}
 
     /**
@@ -161,6 +162,9 @@ class FailoverService {
             if ($fresh === null) {
                 throw new RuntimeException('Resource disappeared during failover.');
             }
+            if ($fresh->getState() === Resource::STATE_SYNCING) {
+                throw new RuntimeException('Cannot promote node while replica transfer is still syncing.');
+            }
             if ($newEpoch <= $fresh->getEpoch()) {
                 $newEpoch = $fresh->getEpoch() + 1;
             }
@@ -215,8 +219,14 @@ class FailoverService {
         if ($resource === null) {
             throw new RuntimeException('Resource not found: ' . $resourceUid);
         }
+        if ($newMasterUid === '') {
+            return ['accepted' => false, 'reason' => 'missing_master_uid', 'epoch' => $resource->getEpoch()];
+        }
         if ($newEpoch < $resource->getEpoch()) {
             return ['accepted' => false, 'reason' => 'stale_epoch', 'epoch' => $resource->getEpoch()];
+        }
+        if ($newEpoch === $resource->getEpoch() && $newMasterUid !== $resource->getActiveMasterUid()) {
+            return ['accepted' => false, 'reason' => 'epoch_conflict', 'epoch' => $resource->getEpoch()];
         }
         $resource->setActiveMasterUid($newMasterUid);
         $resource->setEpoch($newEpoch);
@@ -261,17 +271,24 @@ class FailoverService {
             throw new RuntimeException('Resource not found: ' . $resourceUid);
         }
 
-        $content = $this->storage->readContent($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
         $branchUid = $this->topology->getLocalNode()->getNodeUid();
         $info = pathinfo(ltrim($resource->getLocalPath(), '/'));
         $dir = ($info['dirname'] ?? '.') !== '.' ? $info['dirname'] . '/' : '';
         $ext = isset($info['extension']) && $info['extension'] !== '' ? '.' . $info['extension'] : '';
         $branchPath = sprintf('/%s%s (autonomous %s)%s', $dir, $info['filename'], gmdate('Ymd_His'), $ext);
 
-        $written = $this->storage->writeOrCreateFile($userId, $branchPath, $content);
+        $written = ReplicationService::runWithWriteEventsSuppressed(
+            fn () => $this->storage->copyFileToUserPath(
+                $resource->getOwnerUser(),
+                $resource->getLocalPath(),
+                $resource->getLocalFileId(),
+                $userId,
+                $branchPath
+            )
+        );
 
         $branchRes = new Resource();
-        $branchRes->setResourceUid($this->cryptoGenerateUuid());
+        $branchRes->setResourceUid($this->crypto->generateUuidV4());
         $branchRes->setOwnerUser($userId);
         $branchRes->setLocalFileId($written['file_id']);
         $branchRes->setLocalPath($written['path']);
@@ -294,12 +311,5 @@ class FailoverService {
         ]);
 
         return $branchRes;
-    }
-
-    private function cryptoGenerateUuid(): string {
-        $data = random_bytes(16);
-        $data[6] = chr((ord($data[6]) & 0x0f) | 0x40);
-        $data[8] = chr((ord($data[8]) & 0x3f) | 0x80);
-        return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($data), 4));
     }
 }
