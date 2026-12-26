@@ -831,6 +831,155 @@ def main() -> int:
             except Exception:
                 pass
 
+    # ------------------------------------------------------------------
+    # SCENARIO 12: v0.6.5 Features (metrics, status --json, lang=ru JWT, Range 206, expires_at,
+    #              handoff, retry-sync, folder sync, peer discovery update, safe deletePeer 409, token TTL, relay)
+    # ------------------------------------------------------------------
+    print("\n[Scenario 12] Testing v0.6.5 features (metrics, Range 206, expires_at, handoff, folders, relay, safe deletePeer, token TTL, lang=ru)...")
+    s12_cleanup = []
+    s12_folder_uid = ""
+    s12_folder_name = f"mf_watch_{ts}"
+    try:
+        # 1) Metrics JSON + Prometheus + occ mesh:status --json
+        m_json = must_ok(*nc1.api("/api/v1/metrics"), "metrics json")
+        assert "resources_by_state" in m_json and "sync_queue_depth" in m_json
+        req_prom = urllib.request.Request(
+            f"{nc1.base_url}/index.php/apps/mesh_federation/api/v1/metrics?format=prometheus",
+            headers={"Authorization": nc1.auth_header, "OCS-APIRequest": "true"},
+        )
+        with urllib.request.urlopen(req_prom, timeout=15) as pr:
+            prom_txt = pr.read().decode("utf-8")
+            assert "mf_resources_total" in prom_txt and "mf_sync_queue_depth" in prom_txt
+        status_json = json.loads(occ(1, ["mesh:status", "--json"]).strip().splitlines()[-1])
+        assert "metrics" in status_json
+
+        # 2) Token regenerate sets 1h TTL
+        reg = must_ok(*nc1.api("/api/v1/node/token/regenerate", "POST", {"ttl_seconds": 3600}), "regen token")
+        assert reg.get("token") and int(reg.get("expires_at", 0)) > int(time.time())
+
+        # 3) Peer discovery update (PUT /api/v1/peers/{uid})
+        must_ok(*nc1.api(f"/api/v1/peers/{n2_uid}", "PUT", {"allow_discovery": False, "allowed_groups": ["editors"]}), "restrict discovery")
+        must_ok(*nc1.api(f"/api/v1/peers/{n2_uid}", "PUT", {"allow_discovery": True, "allowed_groups": []}), "restore discovery")
+
+        # 4) Publish test file, test HTTP Range 206, lang=ru JWT, expires_at, handoff, retry-sync, and safe deletePeer 409
+        f12_name = f"v065_{ts}.xlsx"
+        from create_sample_docs import make_xlsx_bytes
+        f12_bytes = make_xlsx_bytes()
+        nc1.webdav_put(f12_name, f12_bytes)
+        f12_meta = next(f for f in must_ok(*nc1.api("/api/v1/local-files"), "list f12")["files"] if f["name"] == f12_name)
+        uid12 = must_ok(*nc1.api("/api/v1/resources/publish", "POST", {"file_id": f12_meta["id"]}), "publish f12")["resource"]["resource_uid"]
+        s12_cleanup.append((uid12, f12_name))
+
+        # lang=ru passed into backend JWT-signed session config
+        s12_sess = must_ok(*nc1.api(f"/api/v1/resources/{uid12}/session?lang=ru"), "session lang=ru")
+        assert s12_sess["editor_config"]["editorConfig"]["lang"] == "ru", f"Expected lang=ru, got {s12_sess['editor_config']['editorConfig']}"
+
+        # Share with Node-2
+        must_ok(*nc1.api(f"/api/v1/resources/{uid12}/share", "POST", {
+            "target_node_uid": n2_uid, "principal_type": "user", "principal_id": "admin", "permissions": 3,
+        }), "share f12 to Node-2")
+
+        # HTTP Range: bytes=0-15 -> 206 Partial Content
+        range_req = urllib.request.Request(
+            f"{nc1.base_url}/index.php/apps/mesh_federation/api/v1/resources/{uid12}/download",
+            headers={"Authorization": nc1.auth_header, "OCS-APIRequest": "true", "Range": "bytes=0-15"},
+        )
+        with urllib.request.urlopen(range_req, timeout=15) as rr:
+            assert rr.status == 206, f"Expected HTTP 206 for Range request, got {rr.status}"
+            assert rr.headers.get("Content-Range", "").startswith("bytes 0-15/")
+            chunk = rr.read()
+            assert chunk == f12_bytes[:16]
+
+        # Safe deletePeer returns 409 Conflict when active resources reference Node-2
+        st_dp, dp_body = nc1.api(f"/api/v1/peers/{n2_uid}", "DELETE")
+        assert st_dp == 409 and dp_body.get("code") == "peer_has_active_resources", f"Expected 409 safe deletePeer, got {st_dp} {dp_body}"
+
+        # Retry-sync endpoint
+        must_ok(*nc1.api(f"/api/v1/resources/{uid12}/retry-sync", "POST", {}), "retry-sync")
+
+        # Expired share check via direct short expiration
+        exp_ts = int(time.time()) - 5
+        must_ok(*nc1.api(f"/api/v1/resources/{uid12}/share", "POST", {
+            "target_node_uid": n1_uid, "principal_type": "user", "principal_id": "tren_user", "permissions": 3, "expires_at": exp_ts,
+        }), "share expired tren_user")
+        occ(1, ["mesh:sync"])
+        st_exp, _ = nc1_tren_user.api(f"/api/v1/resources/{uid12}/session")
+        assert st_exp == 403, f"Expired share must deny access (403), got {st_exp}"
+
+        # Graceful Active Master handoff Node-1 -> Node-2 -> Node-1
+        ho1 = must_ok(*nc1.api(f"/api/v1/resources/{uid12}/handoff", "POST", {"target_node_uid": n2_uid}), "handoff to Node-2")
+        assert ho1.get("switched") is True and ho1.get("active_master_uid") == n2_uid
+        ho2 = must_ok(*nc2.api(f"/api/v1/resources/{uid12}/handoff", "POST", {"target_node_uid": n1_uid}), "handoff back to Node-1")
+        assert ho2.get("switched") is True and ho2.get("active_master_uid") == n1_uid
+
+        # 5) Mesh Folder Sync
+        mk_req = urllib.request.Request(
+            f"{nc1.base_url}/remote.php/dav/files/{nc1.user}/{s12_folder_name}",
+            method="MKCOL",
+            headers={"Authorization": nc1.auth_header},
+        )
+        urllib.request.urlopen(mk_req, timeout=15).read()
+        f_inside = f"{s12_folder_name}/auto_{ts}.txt"
+        nc1.webdav_put(f_inside, b"folder auto-sync test\n")
+        pub_f = must_ok(*nc1.api("/api/v1/folders/publish", "POST", {
+            "path": f"/{s12_folder_name}",
+            "target_shares": [{"target_node_uid": n2_uid, "principal_type": "user", "principal_id": "admin", "permissions": 3}],
+        }), "publish folder")
+        s12_folder_uid = pub_f["folder"]["folder_uid"]
+        assert pub_f["synced_files"] >= 1
+        r_after_f = {r["file_name"]: r for r in must_ok(*nc2.api("/api/v1/resources"), "list nc2 after folder sync")["resources"]}
+        assert f"auto_{ts}.txt" in r_after_f, "Folder sync did not replicate file to Node-2"
+        s12_cleanup.append((r_after_f[f"auto_{ts}.txt"]["resource_uid"], f_inside))
+
+        # 6) Transitive partial-mesh relay check (Node-1 -> Node-2 -> Node-3 /s2s/v1/health) if Node-3 is linked to Node-2
+        n3_uid = node_uids.get("Node-3", "")
+        topo2 = must_ok(*nc2.api("/api/v1/topology"), "topo2 for relay")
+        if n3_uid and any(l["peer_node_uid"] == n3_uid for l in topo2.get("links", [])):
+            php_relay = (
+                "<?php\n"
+                "require '/var/www/html/lib/base.php';\n"
+                "$nm = \\OC::$server->get(\\OCA\\MeshFederation\\Db\\NodeMapper::class);\n"
+                "$cr = \\OC::$server->get(\\OCA\\MeshFederation\\Service\\CryptoService::class);\n"
+                "$cl = \\OC::$server->get(\\OCA\\MeshFederation\\Service\\S2sClient::class);\n"
+                "$local = $nm->findLocal();\n"
+                f"$n2 = $nm->findByUid('{n2_uid}');\n"
+                "$path = '/index.php/apps/mesh_federation/s2s/v1/health';\n"
+                "$hdrs = $cr->signS2sRequest($local->getNodeUid(), 'GET', $path, '');\n"
+                "$res = $cl->requestJson($n2, 'POST', '/s2s/v1/relay', ["
+                f"'target_node_uid' => '{n3_uid}', 'method' => 'GET', 'path' => $path, 'body' => '', 'hops' => 3, 'signed_headers' => $hdrs"
+                "], 10, false);\n"
+                "echo json_encode($res);\n"
+            )
+            rr_out = subprocess.run(
+                ["docker", "compose", "exec", "-T", "nc1-app", "su", "-s", "/bin/sh", "www-data", "-c", "php"],
+                input=php_relay, cwd=BASE_DIR, capture_output=True, text=True, check=False,
+            )
+            # Only assert status ok when Node-3 also knows Node-1's public key (full topology)
+            if "node_uid" in rr_out.stdout:
+                parsed = json.loads(rr_out.stdout.strip().splitlines()[-1])
+                assert parsed.get("status") == "ok" and parsed.get("node_uid") == n3_uid
+
+        print("v0.6.5 features verified (metrics, Range 206, lang=ru, expires_at, handoff, retry-sync, folders, safe deletePeer 409, token TTL, relay)!")
+    finally:
+        if s12_folder_uid:
+            try:
+                nc1.api(f"/api/v1/folders/{s12_folder_uid}", "DELETE")
+            except Exception:
+                pass
+        for ruid, fname in s12_cleanup:
+            try:
+                nc1.api(f"/api/v1/resources/{ruid}", "DELETE")
+            except Exception:
+                pass
+            try:
+                nc1.webdav_delete(fname)
+            except Exception:
+                pass
+        try:
+            nc1.webdav_delete(s12_folder_name)
+        except Exception:
+            pass
+
     print("\nALL SCENARIO TESTS PASSED.")
     return 0
 

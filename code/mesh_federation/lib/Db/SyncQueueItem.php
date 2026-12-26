@@ -42,4 +42,16 @@ class SyncQueueItem extends Entity {
         $this->addType('attempts', 'integer');
         $this->addType('nextRetryAt', 'integer');
     }
+
+    public function toArray(): array {
+        return [
+            'resource_uid' => $this->getResourceUid(),
+            'target_node_uid' => $this->getTargetNodeUid(),
+            'epoch' => $this->getEpoch(),
+            'revision' => $this->getRevision(),
+            'attempts' => $this->getAttempts(),
+            'next_retry_at' => $this->getNextRetryAt(),
+            'last_error' => $this->getLastError(),
+        ];
+    }
 }

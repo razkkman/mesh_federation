@@ -15,6 +15,9 @@ return [
         // Local authenticated User/Admin UI API
         ['name' => 'admin_api#getTopology', 'url' => '/api/v1/topology', 'verb' => 'GET'],
         ['name' => 'admin_api#initLocalNode', 'url' => '/api/v1/node/init', 'verb' => 'POST'],
+        ['name' => 'admin_api#regenerateToken', 'url' => '/api/v1/node/token/regenerate', 'verb' => 'POST'],
+        ['name' => 'admin_api#rotateKey', 'url' => '/api/v1/node/key/rotate', 'verb' => 'POST'],
+        ['name' => 'admin_api#getMetrics', 'url' => '/api/v1/metrics', 'verb' => 'GET'],
         ['name' => 'admin_api#addPeer', 'url' => '/api/v1/peers', 'verb' => 'POST'],
         ['name' => 'admin_api#updatePeer', 'url' => '/api/v1/peers/{nodeUid}', 'verb' => 'PUT'],
         ['name' => 'admin_api#deletePeer', 'url' => '/api/v1/peers/{nodeUid}', 'verb' => 'DELETE'],
@@ -39,8 +42,16 @@ return [
         ['name' => 'resource_api#resolveFile', 'url' => '/api/v1/files/resolve', 'verb' => 'GET'],
         ['name' => 'resource_api#triggerForceSave', 'url' => '/api/v1/resources/{resourceUid}/forcesave', 'verb' => 'POST'],
         ['name' => 'resource_api#triggerFailover', 'url' => '/api/v1/resources/{resourceUid}/failover', 'verb' => 'POST'],
+        ['name' => 'resource_api#handoffMaster', 'url' => '/api/v1/resources/{resourceUid}/handoff', 'verb' => 'POST'],
+        ['name' => 'resource_api#retryResourceSync', 'url' => '/api/v1/resources/{resourceUid}/retry-sync', 'verb' => 'POST'],
+        ['name' => 'resource_api#getConflictInfo', 'url' => '/api/v1/resources/{resourceUid}/conflict', 'verb' => 'GET'],
+        ['name' => 'resource_api#downloadConflict', 'url' => '/api/v1/resources/{resourceUid}/conflict/download', 'verb' => 'GET'],
+        ['name' => 'resource_api#resolveConflict', 'url' => '/api/v1/resources/{resourceUid}/conflict/resolve', 'verb' => 'POST'],
         ['name' => 'resource_api#createAutonomousBranch', 'url' => '/api/v1/resources/{resourceUid}/branch', 'verb' => 'POST'],
         ['name' => 'resource_api#getAuditLog', 'url' => '/api/v1/resources/{resourceUid}/audit', 'verb' => 'GET'],
+        ['name' => 'resource_api#listFolders', 'url' => '/api/v1/folders', 'verb' => 'GET'],
+        ['name' => 'resource_api#publishFolder', 'url' => '/api/v1/folders/publish', 'verb' => 'POST'],
+        ['name' => 'resource_api#deleteFolder', 'url' => '/api/v1/folders/{folderUid}', 'verb' => 'DELETE'],
         ['name' => 'resource_api#discoverPrincipals', 'url' => '/api/v1/discovery/principals', 'verb' => 'GET'],
 
         // OnlyOffice DocumentServer Endpoints (token/JWT authenticated)
@@ -50,6 +61,8 @@ return [
         // Server-to-Server (S2S) Ed25519 Signed Mesh Protocol
         ['name' => 's2s#health', 'url' => '/s2s/v1/health', 'verb' => 'GET'],
         ['name' => 's2s#handshake', 'url' => '/s2s/v1/handshake', 'verb' => 'POST'],
+        ['name' => 's2s#relay', 'url' => '/s2s/v1/relay', 'verb' => 'POST'],
+        ['name' => 's2s#rotatePeerKey', 'url' => '/s2s/v1/key-rotate', 'verb' => 'POST'],
         ['name' => 's2s#requestSession', 'url' => '/s2s/v1/resources/{resourceUid}/session', 'verb' => 'POST'],
         ['name' => 's2s#requestForceSave', 'url' => '/s2s/v1/resources/{resourceUid}/forcesave', 'verb' => 'POST'],
         ['name' => 's2s#receiveShareInvite', 'url' => '/s2s/v1/resources/{resourceUid}/invite', 'verb' => 'POST'],

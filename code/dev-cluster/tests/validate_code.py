@@ -96,6 +96,29 @@ def check_bin_line_endings() -> list[str]:
     return errors
 
 
+def check_docs_synced() -> list[str]:
+    errors: list[str] = []
+    docs_src = CODE_DIR.parent / "docs"
+    docs_dst = APP_DIR / "docs"
+    if not docs_src.is_dir() or not docs_dst.is_dir():
+        return errors
+    excluded = {"nextcloud-federation-analysis.md"}
+    for rel_sub in ("", "ru"):
+        src_dir = docs_src / rel_sub if rel_sub else docs_src
+        dst_dir = docs_dst / rel_sub if rel_sub else docs_dst
+        if not src_dir.is_dir():
+            continue
+        for md in src_dir.glob("*.md"):
+            if md.name in excluded:
+                continue
+            copy_md = dst_dir / md.name
+            if not copy_md.is_file():
+                errors.append(f"Bundled doc missing (run build_package.py): {copy_md}")
+            elif md.read_bytes() != copy_md.read_bytes():
+                errors.append(f"Bundled doc out of sync (run build_package.py): {copy_md}")
+    return errors
+
+
 def main() -> int:
     all_errors: list[str] = []
     all_errors.extend(check_xml())
@@ -103,6 +126,7 @@ def main() -> int:
     all_errors.extend(check_php_syntax_sanity())
     all_errors.extend(check_json_and_python())
     all_errors.extend(check_bin_line_endings())
+    all_errors.extend(check_docs_synced())
 
     if all_errors:
         print("VALIDATION FAILED:")

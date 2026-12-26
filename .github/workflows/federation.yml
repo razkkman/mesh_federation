@@ -1,16 +1,42 @@
 name: Federation
-on: [pull_request, workflow_dispatch]
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
 permissions:
   contents: read
 jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        php: ['8.2', '8.3', '8.4']
+    steps:
+      - uses: actions/checkout@v6
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+      - name: Lint PHP, shell scripts, and static validator
+        run: |
+          find code/mesh_federation -name '*.php' -print0 | xargs -0 -n1 php -l
+          sh -n code/mesh_federation/bin/mf-nginx-apply
+          sh -n code/mesh_federation/bin/install-nginx-helper.sh
+          bash -n code/mesh_federation/bin/mf-nginx-apply
+          bash -n code/mesh_federation/bin/install-nginx-helper.sh
+          python3 code/dev-cluster/tests/validate_code.py
+
   cluster:
+    needs: lint
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
       run:
         working-directory: code/dev-cluster
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - run: python3 tests/validate_code.py
       - name: Install browser test dependencies
         run: |
@@ -26,20 +52,44 @@ jobs:
             curl -fsS --retry 60 --retry-all-errors --retry-delay 3 --max-time 5 "http://localhost:$((8180+i))/healthcheck" | grep -qx true
           done
           python3 bootstrap_cluster.py --nodes 3 --topology full --mode proxy
-      - name: Test replication queue
+      - name: Run PHPUnit suite
         run: |
           curl -fsSL https://phar.phpunit.de/phpunit-10.phar -o "$RUNNER_TEMP/phpunit"
           docker compose cp "$RUNNER_TEMP/phpunit" nc1-app:/tmp/phpunit
-          docker compose cp tests/ReplicationQueueTest.php nc1-app:/tmp/ReplicationQueueTest.php
+          docker compose exec -T nc1-app sh -c 'rm -rf /tmp/mf-tests && mkdir -p /tmp/mf-tests'
+          for t in tests/*Test.php; do
+            docker compose cp "$t" nc1-app:/tmp/mf-tests/
+          done
           docker compose exec -T nc1-app sh -c 'cat > /tmp/bootstrap.php' <<'PHP'
           <?php
           require "/var/www/html/3rdparty/autoload.php";
           $loader = require "/var/www/html/lib/composer/autoload.php";
           $loader->addPsr4("OCA\\MeshFederation\\", "/var/www/html/custom_apps/mesh_federation/lib");
           PHP
-          docker compose exec -T nc1-app php /tmp/phpunit --bootstrap /tmp/bootstrap.php /tmp/ReplicationQueueTest.php
+          docker compose exec -T nc1-app php /tmp/phpunit --bootstrap /tmp/bootstrap.php /tmp/mf-tests
       - run: python3 tests/test_mesh_federation.py --nodes 3
       - run: python3 tests/test_scenarios.py
       - run: python3 tests/test_xlsx_close.py
       - if: failure()
         run: docker compose ps -a
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build release tarball
+        run: python3 code/build_package.py
+      - name: Upload tarball to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TARBALL=$(ls code/dist/mesh_federation-*.tar.gz | tail -n 1)
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$TARBALL" --clobber
+          else
+            gh release create "$TAG" "$TARBALL" --title "Mesh Federation $TAG" --generate-notes
+          fi

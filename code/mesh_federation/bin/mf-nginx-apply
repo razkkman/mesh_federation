@@ -78,4 +78,6 @@ if ! nginx -s reload >"$TLOG" 2>&1; then
 fi
 
 printf '{"ok":true,"message":"applied_and_reloaded","backup":"%s"}\n' "$BK"
+# Keep only the 20 most recent backup directories
+ls -1dt /var/backups/mf-nginx/*/ 2>/dev/null | tail -n +21 | xargs -r rm -rf 2>/dev/null || true
 exit 0
