@@ -81,7 +81,7 @@ sudo rm -rf /var/www/nextcloud/custom_apps/mesh_federation
 sudo tar -xzf /tmp/mesh_federation-<version>.tar.gz -C /var/www/nextcloud/custom_apps/
 sudo chown -R www-data:www-data /var/www/nextcloud/custom_apps/mesh_federation
 
-# 4. Enable/upgrade the app and run DB migrations (if any)
+# 4. Enable/upgrade the app and run DB migrations (mandatory for 0.6.5: Version0002Date20261226000000 adds mf_shares.expires_at and mf_folders)
 sudo -u www-data php /var/www/nextcloud/occ app:enable mesh_federation
 sudo -u www-data php /var/www/nextcloud/occ upgrade
 
@@ -89,7 +89,7 @@ sudo -u www-data php /var/www/nextcloud/occ upgrade
 sudo systemctl reload php8.2-fpm    # or php8.3-fpm matching your server
 ```
 
-Federation state (`mf_nodes`, `mf_resources`, `mf_shares`, Ed25519 keys, `node_uid`) is stored in PostgreSQL and survives directory replacement intact — no re-initialization needed.
+Federation state (`mf_nodes`, `mf_links`, `mf_resources`, `mf_res_peers`, `mf_shares`, `mf_folders`, `mf_sync_queue`, `mf_audit_log`, `mf_nonces`, Ed25519 keys, `node_uid`) is stored in PostgreSQL and survives directory replacement intact — no re-initialization needed.
 
 **Upgrading DocumentServer itself (separate DS VM with Docker):**
 ```bash
@@ -101,19 +101,20 @@ Mounted `local-production-linux.json` (JWT, `autoAssembly`) and TLS certificates
 
 **Refresh the Nginx snippet on every node with `proxy` links after upgrading or changing topology:**
 ```bash
-sudo -u www-data php /var/www/nextcloud/occ mesh:nginx:config > /tmp/mf-snippet.txt
-sed -n '1,/^# 2)/p' /tmp/mf-snippet.txt | sed '$d' | sudo tee /etc/nginx/conf.d/mf-maps.conf > /dev/null
-sed -n '/^# 2)/,$p' /tmp/mf-snippet.txt | sudo tee /etc/nginx/conf.d/mf-locations.inc > /dev/null
+sudo -u www-data php /var/www/nextcloud/occ mesh:nginx:config --maps | sudo tee /etc/nginx/conf.d/mf-maps.conf > /dev/null
+sudo -u www-data php /var/www/nextcloud/occ mesh:nginx:config --locations | sudo tee /etc/nginx/conf.d/mf-locations.inc > /dev/null
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
 > [!TIP] One-Click UI Apply
-> Once the `mf-nginx-apply` helper is installed (see [user-guide.md](user-guide.md#automatic-nginx-config-application-ui-button--auto-apply)), clicking **Apply to Nginx** or toggling `direct` / `proxy` links updates and reloads Nginx automatically without SSH access.
+> Once the `mf-nginx-apply` helper is installed (see [user-guide.md](user-guide.md#automatic-nginx-config-application-ui-button--auto-apply)), clicking **Apply to Nginx** or toggling `direct` / `proxy` links updates and reloads Nginx automatically without SSH access. The helper rejects symlink staging/destination paths and keeps the latest **20** backup directories under `/var/backups/mf-nginx/`.
 
 **Post-upgrade checks on each node:**
 ```bash
-sudo -u www-data php /var/www/nextcloud/occ mesh:status          # peers online, versions/links current
+sudo -u www-data php /var/www/nextcloud/occ mesh:status --json   # compact status + queue metrics
 curl -k https://nc2.corp.local/mf-ds-proxy/<UID1>/healthcheck    # expected: true (proxy to Master DS)
+# Admin-authenticated Prometheus metrics endpoint:
+#   GET /index.php/apps/mesh_federation/api/v1/metrics?format=prometheus
 ```
 
 > [!TIP] Rolling Upgrade Order
@@ -158,12 +159,20 @@ docker compose up -d
 # 3. Initialize all nodes, link topology in proxy mode, and reload Nginx
 python3 bootstrap_cluster.py --nodes 5 --topology partial --mode proxy
 
-# 4. Run integration tests (unified document.key, sharing, and Node-1 failover)
+# 4. Run static checks (including docs sync & LF line endings) and integration tests
+python3 tests/validate_code.py
 python3 tests/test_mesh_federation.py --nodes 5
 
-# 5. Run extended scenario tests (manual_branch readonly fallback, local resharing, unshare, OCS sync, Nginx apply, EN/RU docs)
+# 5. Run extended scenario suite (Scenarios 1-12: manual_branch fallback, local resharing,
+#    unshare, deletion, proxy toggle, RBAC, File Sync/5 GB pull, group discovery, 0.6.4 hardening,
+#    0.6.5 metrics/Range 206/expires_at/handoff/folders/relay/deletePeer/token TTL/lang=ru)
 python3 tests/test_scenarios.py
+
+# 6. Run Playwright browser XLSX co-editing & final save test
+python3 tests/test_xlsx_close.py
 ```
+
+PHPUnit unit tests in `code/dev-cluster/tests/` cover `CryptoServiceTest.php`, `FailoverServiceTest.php`, `OnlyofficeServiceTest.php`, and `ReplicationQueueTest.php`. GitHub Actions (`.github/workflows/federation.yml`) executes the full `lint` matrix (PHP `8.2`, `8.3`, `8.4`, shell syntax, `validate_code.py`) and 3-node `cluster` suite (all 4 PHPUnit tests + Python suites) on every PR.
 
 ### Provisioning in VirtualBox (Windows)
 To spin up the test cluster inside an isolated Ubuntu VM, use `code/dev-cluster/vm/provision_vm.py`:
@@ -200,6 +209,7 @@ python3 bootstrap_cluster.py --nodes 3 --topology partial --mode proxy --base-po
 # 4. Run full verification suites
 python3 tests/test_mesh_federation.py --nodes 3 --base-port 9080
 python3 tests/test_scenarios.py --base-port 9080
+python3 tests/test_xlsx_close.py --base-port 9080
 ```
 
 **What re-running `bootstrap_cluster.py` does:**
@@ -216,9 +226,9 @@ When ~100 users per site collaborate on a single spreadsheet (e.g., 300–500 to
 
 ### Built-in Optimizations in `mesh_federation`
 - **Nginx Upstream Keepalive (`NginxConfigService`):** Generates `upstream mf_ds_<slug>` with `keepalive 64` and `proxy_set_header Connection $mf_proxy_connection` (empty string for HTTP, `upgrade` for WebSocket), eliminating redundant TCP/TLS handshakes on editor bursts.
-- **Non-blocking Callback (`OnlyofficeService::handleCallback`):** Calls `fastcgi_finish_request()` when available to return `{"error":0}` to DocumentServer immediately after queuing `mf_sync_queue`, performing peer replication asynchronously after closing the HTTP connection.
-- **Zero-RAM Streaming for Large Archives (up to 5 GB+):** Files larger than 4 MiB switch automatically to `transfer_mode: "pull"` (`S2sClient::downloadToTempFile` via `'sink'` + `StorageService::buildDownloadResponse` using `StreamResponse` and `X-Accel-Buffering: no`), verifying `SHA-256` with `hash_file()` without loading multi-GB files into PHP memory. For 5 GB archives in production, set Nginx `client_max_body_size 10G;` (for single WebDAV PUTs), PHP-FPM `request_terminate_timeout = 3600s`, and ensure `/tmp` (`sys_temp_dir`) has free disk space >= largest archive size on peer VMs.
-- **Reduced DB Write Churn (`CryptoService::consumeNonce`):** Prunes expired nonces probabilistically (`1/50` requests) instead of executing deletes on every S2S call.
+- **Deferred Non-blocking Callback (`OnlyofficeService::handleCallback`):** Uses `register_shutdown_function` to flush queued `mf_sync_queue` replication after returning `{"error":0}` cleanly to DocumentServer (avoiding `headers already sent` issues while preventing callback timeouts).
+- **Zero-RAM Streaming, Async Hashing & Queue Locks (up to 5 GB+):** Files larger than `4 MiB` (`INLINE_TRANSFER_LIMIT_BYTES`) switch automatically to `transfer_mode: "pull"` (`S2sClient::downloadToTempFile` into **`pull_temp_dir`**, defaulting to `<datadirectory>/mf-tmp` instead of `/tmp`, with a `disk_free_space()` preflight check and HTTP **`Range` (`206`) resume** across up to **3 attempts**; safe `416` handling) paired with `StorageService::buildDownloadResponse` (`StreamResponse` + `X-Accel-Buffering: no`) and `hash_file('sha256')`. Local file updates larger than **`16 MiB`** (`ASYNC_HASH_THRESHOLD_BYTES`) are hashed asynchronously in the background so large WebDAV PUTs do not block, and queue processing is serialized with `ILockingProvider`. For 5 GB archives in production, set Nginx `client_max_body_size 10G;`, PHP-FPM `request_terminate_timeout = 3600s`, and provision free disk space in `pull_temp_dir` >= `1.1×` largest archive size.
+- **Hourly Housekeeping (`SyncQueueJob`):** Runs expired `mf_nonces` cleanup and `mf_audit_log` retention pruning (default `180` days, configurable via `--audit-retention-days`) **once per hour** instead of issuing deletes on every S2S call.
 
 ### Required Server Tuning
 1. **Master OnlyOffice DocumentServer** (primary bottleneck — single Node.js `docservice` worker per open document):
@@ -263,7 +273,7 @@ When ~100 users per site collaborate on a single spreadsheet (e.g., 300–500 to
      sudo update-ca-certificates
      sudo -u www-data php /var/www/nextcloud/occ security:certificates:import /usr/local/share/ca-certificates/corp-root-ca.crt
      ```
-     *(Alternatively, as a fallback for PHP server-to-server and DS requests, enable `--allow-insecure-tls=1` / **"Allow self-signed HTTPS certificates (S2S / DS)"** in Node Settings — note this only affects server-side PHP calls, not browsers.)*
+     *(Optional strict Nginx proxy TLS: set `--proxy-ssl-ca=/usr/local/share/ca-certificates/corp-root-ca.crt` in `occ mesh:node:init` or **Nodes & Links** with `--allow-insecure-tls=0` so generated Nginx `proxy` locations emit `proxy_ssl_verify on;`, `proxy_ssl_trusted_certificate`, and `proxy_ssl_verify_depth 2;`. As a fallback for PHP server-to-server and DS requests only, enable `--allow-insecure-tls=1` / **"Allow self-signed HTTPS certificates (S2S / DS)"** — note this does not affect browsers.)*
    - **OnlyOffice DS Container (Separate Docker VM):** Mount both the DS VM's generated TLS certificate and the root `ca.crt` into the DS container so DocumentServer trusts Nextcloud's `https://` endpoint when downloading files and posting callbacks.
 4. **Internal NTP:** S2S Ed25519 timestamps and OnlyOffice JWTs require synchronized clocks; configure `systemd-timesyncd` or `chrony` against your internal NTP server.
 

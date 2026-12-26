@@ -52,13 +52,19 @@ Fill in **Local Node Initialization / Settings** on each server:
 - **Local DS JWT Secret** — JWT secret configured in this site's DocumentServer (leave empty when updating other fields to retain the stored secret).
 - **Enable JWT signing for OnlyOffice DocumentServer** — toggles JWT signing. If JWT is disabled in your DS container, uncheck this option (or pass `--ds-jwt-enabled=0`), and `mesh_federation` will omit JWT signatures from editor config, `ForceSave`, and callback validation.
 - **Allow self-signed HTTPS certificates (S2S / DS)** — relaxes TLS verification (`verify => false`) for **server-side** PHP requests (S2S, DS file fetch, and `ForceSave`). Does not affect end-user browsers: for HTTPS `direct` mode with an internal CA, install `ca.crt` on workstations/browsers and run `occ security:certificates:import` on the Nextcloud VM (see [deployment-and-testing.md](deployment-and-testing.md#5-air-gapped-deployment-no-internet-access)).
-- **Node Bootstrap Token** — administrative token shared with peers during linking.
+- **Large-file pull temp directory (optional)** — custom directory for streaming large-file pulls (`pull_temp_dir`; defaults to `<datadirectory>/mf-tmp` instead of `/tmp`).
+- **CA certificate path for Nginx `proxy_ssl_verify` (optional)** — absolute path to your corporate root `ca.crt` (e.g., `/etc/ssl/certs/corp-root-ca.crt`). When set and self-signed relaxation is **off**, generated Nginx `proxy` blocks enable strict `proxy_ssl_verify on;`.
+- **Audit log retention (days)** — retention window for `mf_audit_log` pruning (default **`180`** days, range `1–3650`).
+- **Node Bootstrap Token** — administrative token shared with peers during linking. Click **Regenerate** to issue a fresh token with a **1-hour TTL** (`bootstrap_token_expires_at`); legacy tokens have no expiry until regenerated. Failed handshake attempts are rate-limited (**10 failures per 5 min -> HTTP `429`**).
+- **Rotate Keys** — generates a new Ed25519 keypair and broadcasts a signed key-rotation notice (`/s2s/v1/key-rotate`) to connected peers.
+
+If any registered node uses plaintext `http://`, a warning banner reminds admins to switch to `https://` in production.
 
 Click **Save Local Node**. The header badge updates with `JWT: ON/OFF` and `TLS: strict/relaxed`.
 
 > [!TIP] Initializing & Toggling JWT/TLS via CLI (`occ`)
 > ```bash
-> # With JWT enabled and strict HTTPS:
+> # With JWT enabled, strict HTTPS, custom pull temp dir, CA verify, and retention:
 > php occ mesh:node:init \
 >   --name="Node-1" \
 >   --base-url="https://nc1.corp.local" \
@@ -66,7 +72,10 @@ Click **Save Local Node**. The header badge updates with `JWT: ON/OFF` and `TLS:
 >   --ds-internal-url="http://ds1-vm.corp.local:8080" \
 >   --ds-jwt-secret="YOUR_SECRET" \
 >   --ds-jwt-enabled=1 \
->   --allow-insecure-tls=0
+>   --allow-insecure-tls=0 \
+>   --temp-dir="/var/cache/mf-tmp" \
+>   --proxy-ssl-ca="/etc/ssl/certs/corp-root-ca.crt" \
+>   --audit-retention-days=180
 >
 > # Disable JWT on this node:
 > php occ mesh:node:init \
@@ -87,34 +96,32 @@ Under **Connect Peer (Arbitrary Graph Link)** you can link any pair of servers w
 
 In **Connected Nodes**, you can anytime:
 - toggle `proxy` / `direct` mode for any link;
+- click **Discovery** to edit `allow_discovery` and `allowed_groups` for that peer without re-linking;
 - click **Probe** to test signed S2S reachability and measure round-trip latency (ms);
-- click **Delete** to remove a link.
+- click **Delete** to remove a link (returns `409 Conflict` when active resources still reference that peer, with a confirmation prompt to force removal and recalculate quorum).
+
+In partial-mesh graphs where two participants are not directly linked (or a direct transport hop fails), signed S2S calls relay transparently via an intermediate linked peer (`/s2s/v1/relay`, preserving end-to-end Ed25519 headers, up to **3 hops**).
 
 ### 2.3. HTTP/HTTPS Mixing & Manual Nginx Snippet Setup
 Both **HTTP** and **HTTPS** are supported across any mix of Nextcloud and DS servers:
 - If Nextcloud is loaded over `https://` while the local DS `Public URL` uses `http://`, the editor frontend automatically routes the local DS through `/mf-ds-proxy/<local_uid>/` to prevent Mixed Content browser errors.
-- If a target DocumentServer uses `https://`, `NginxConfigService.php` automatically adds `proxy_ssl_server_name on;` and `proxy_ssl_verify off;` for TLS/SNI proxying.
+- If a target DocumentServer uses `https://`, `NginxConfigService.php` automatically adds `proxy_ssl_server_name on;`. When `proxy_ssl_ca_path` is configured and **Allow self-signed HTTPS certificates** is off, it emits strict `proxy_ssl_verify on;`, `proxy_ssl_trusted_certificate <path>;`, and `proxy_ssl_verify_depth 2;`; otherwise it emits `proxy_ssl_verify off;`.
 
 You can copy the generated config from the **Nginx Proxy** tab or deploy it via commands on **each Nextcloud VM using `proxy` links**:
 
 ```bash
-# 1. Generate snippet to file
-sudo -u www-data php /var/www/nextcloud/occ mesh:nginx:config > /tmp/mf-snippet.txt
+# 1. Generate both split config files directly
+sudo -u www-data php /var/www/nextcloud/occ mesh:nginx:config --maps | sudo tee /etc/nginx/conf.d/mf-maps.conf > /dev/null
+sudo -u www-data php /var/www/nextcloud/occ mesh:nginx:config --locations | sudo tee /etc/nginx/conf.d/mf-locations.inc > /dev/null
 
-# 2. Split into two files:
-#    part before "# 2)" (map + upstream) -> mf-maps.conf (http{} context)
-sed -n '1,/^# 2)/p' /tmp/mf-snippet.txt | sed '$d' | sudo tee /etc/nginx/conf.d/mf-maps.conf > /dev/null
-#    part from "# 2)" onward (location blocks) -> mf-locations.inc
-sed -n '/^# 2)/,$p' /tmp/mf-snippet.txt | sudo tee /etc/nginx/conf.d/mf-locations.inc > /dev/null
-
-# 3. ONE-TIME: locate your Nextcloud vhost file
+# 2. ONE-TIME: locate your Nextcloud vhost file
 sudo grep -rl 'nc1.example.com' /etc/nginx/sites-enabled/ /etc/nginx/conf.d/
 
-# 4. ONE-TIME: include mf-locations.inc inside its server{} block
+# 3. ONE-TIME: include mf-locations.inc inside its HTTPS / fastcgi_pass server{} block
 sudo grep -q 'mf-locations.inc' /etc/nginx/sites-enabled/nextcloud || \
   sudo sed -i '/server_name .*nc1\.example\.com/a\    include /etc/nginx/conf.d/mf-locations.inc;' /etc/nginx/sites-enabled/nextcloud
 
-# 5. Test and reload Nginx
+# 4. Test and reload Nginx
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
@@ -125,7 +132,7 @@ sudo nginx -t && sudo systemctl reload nginx
 
 The app can apply generated proxy rules directly to the local server's Nginx via the **Apply to Nginx** button in **Nginx Proxy**, `occ mesh:nginx:apply` (`--status` to inspect), and **auto-apply** whenever local settings, `direct` ↔ `proxy` link modes, or peer links change.
 
-How it works: PHP (`www-data`) writes staged snippets and invokes `/usr/local/sbin/mf-nginx-apply` via `sudo -n`. The helper backs up existing configs to `/var/backups/mf-nginx/<timestamp>/`, installs updated files, validates `nginx -t`, and runs `nginx -s reload` — rolling back automatically on any syntax error.
+How it works: PHP (`www-data`) writes staged snippets and invokes `/usr/local/sbin/mf-nginx-apply` via `sudo -n`. The helper verifies no staging or destination path is a symlink, backs up existing configs to `/var/backups/mf-nginx/<timestamp>/` (automatically retaining the latest **20** backup directories), installs updated files, validates `nginx -t`, and runs `nginx -s reload` — rolling back automatically on any syntax error. `install-nginx-helper.sh` automatically selects the HTTPS / `fastcgi_pass` `server{}` block instead of a port-80 redirect block.
 
 **One-time setup on each Nextcloud VM (pick either option):**
 
@@ -161,19 +168,30 @@ Switch to **Documents & Sharing**.
 3. Click **Publish to Mesh**.
 
 ### 3.2. Granting Access to Users & Groups (Local or Remote)
+Use the search box above **Available Federated Documents** (`#mf-resources-filter`) to filter resources by filename or path.
+
 1. Click **Share** next to a document in **Available Federated Documents**.
 2. Select:
    - **Target Node (Peer)** (`Node-2`, or `(This server — local sharing)`);
    - **Principal Type:** `User (user)` or `Group (group)`;
    - **Username or Group ID** — automatically populated as a searchable dropdown list of users or groups from the selected server (both for `(This server — local sharing)` and for connected peers with S2S discovery enabled; includes a refresh `↻` button and manual-entry fallback if a remote peer is offline or discovery is disabled);
+   - **Permissions:** **`Read & Write (R/W)`** or **`Read Only (R)`**;
+   - **Expiration Date (optional):** set an expiry timestamp (`expires_at`); expired shares are automatically revoked by `ReconcileSharesJob` (every 15 min) and `occ mesh:sync`;
    - **Node Failover Priority** (smaller integer = higher priority; origin defaults to `10`, peers commonly `20`, `30`, ...).
 3. Click **Send Invitation & Replica**. The remote node receives a replica in `/Federation/`, and matching users see a **`Federation`** folder in Nextcloud **Files**.
 
-### 3.3. Local Resharing, Updating Origin Files, Unsharing & Deletion
-- **Automatic update sync from Origin (`NodeWrittenEvent`):** When you overwrite or update a published file on its `Origin` server in Nextcloud **Files** or via WebDAV (for example uploading a newer `archive.zip`, `manual.pdf`, or editing `notes.txt`), `mesh_federation` verifies SHA-256, bumps `revision + 1`, and automatically distributes the update to all peers (files > 4 MiB transfer via zero-RAM S2S streaming pull).
+### 3.3. Local Resharing, Updating Origin Files, Sync Status, Audit & Deletion
+- **Automatic update sync from Origin (`NodeWrittenEvent`):** When you overwrite or update a published file on its `Origin` server in Nextcloud **Files** or via WebDAV (for example uploading a newer `archive.zip`, `manual.pdf`, or editing `notes.txt`), `mesh_federation` verifies SHA-256, bumps `revision + 1`, and automatically distributes the update to all peers. Files **`> 16 MiB`** are hashed asynchronously in the background so large 5 GB WebDAV PUT requests do not block. Transfers **`> 4 MiB`** stream via zero-RAM S2S pull into `pull_temp_dir` with HTTP **`Range` (`206`) resume** (up to 3 attempts) and a `disk_free_space()` preflight check.
+- **Per-peer sync status & actions in the table:** Status badges show each participant's synced revision and pending queue attempts. Available row actions include **Retry Sync**, **Handoff** (graceful manual transfer of Active Master to a healthy synced participant), **Branch** (autonomous local fork), **Audit Log** (event history modal from `mf_audit_log`), and **Resolve Conflict** (shown when a resource is in `conflict` state).
 - **Local resharing on a peer node:** An admin on `Node-2` can share a received federated file with additional local users/groups either via **Share** in Mesh Federation or via Nextcloud's built-in **Files** Share dialog (`NextcloudShareListener` automatically syncs standard shares into `mf_shares` and pushes authorization to Active Master).
 - **Revoking individual shares (`×`):** Click `×` next to any user/group in **Access (Shares)** (or remove a standard share in Files). Access is revoked cluster-wide and the file disappears from that recipient's `/Federation/`; if zero shares remain on a recipient node, its local replica and resource row are removed completely.
 - **Removing a document from Mesh Federation:** Clicking **Delete** in Actions unpublishes the resource, revokes all shares, and removes peer replicas while preserving the original file on `Origin`. Deleting the original file inside **Files** on `Origin` automatically triggers `BeforeNodeDeletedEvent` to clean up all peer replicas.
+
+### 3.4. Mesh Folder Sync (Auto-Publishing Subfolders)
+Under **Mesh Folder Sync (Auto-Publish Subfolder)** you can register a dedicated local subfolder (for example `/TeamShared`, never `/` or `/Federation` / `/MeshFederation`) with target node/user/group shares, permissions, failover mode, and optional expiry:
+- Click **Watch & Sync Folder** to register the folder in `mf_folders` and immediately publish existing files (up to depth 8, 500 files per scan).
+- Any new file uploaded into that folder triggers `NodeCreatedEvent` and is published and shared automatically.
+- `ReconcileSharesJob` rescans watched folders every 15 minutes as a safety net.
 
 ---
 
@@ -192,7 +210,7 @@ Short version: **standard personal files open on the site's local OnlyOffice; fe
    - **Other formats (`File Sync` mode — `.pdf`, `.txt`, `.zip`, `.png`, etc.)** are **not intercepted**: clicking them in Nextcloud **Files -> `Federation`** opens Nextcloud's built-in PDF viewer, Text editor, image viewer, or file download directly. In the Mesh Federation dashboard, these rows provide **Download** (streamed zero-RAM `/api/v1/resources/{uid}/download`) and **Open in Files** actions.
 3. **`resolveSessionForUser` flow:**
    - **User on Master:** builds local config (`connection_mode = local`) pointing directly to Master's DS.
-   - **User on Peer:** queries Master over Ed25519 S2S (`POST /s2s/v1/resources/{uid}/session`) as `node_uid:user_id`. Master issues the shared `document.key`, Master download URL, Master `callbackUrl`, and Master DS JWT. Browser connects in `direct` or `proxy` mode.
+   - **User on Peer:** queries Master over Ed25519 S2S (`POST /s2s/v1/resources/{uid}/session`, relayed via `/s2s/v1/relay` in partial meshes when needed) as `node_uid:user_id`. Master passes `editorConfig.lang` (`ru` / `en`, from `?lang=` -> `viewer_lang`) **before JWT signing**, and issues the shared `document.key`, Master download URL, Master `callbackUrl`, and Master DS JWT. Browser connects in `direct` or `proxy` mode.
 4. **Saving:** Master DS posts `status = 2/6` callbacks to Master -> `handleCallback` verifies SHA-256, bumps `revision + 1` on change, and enqueues replication to peers. Clicking ForceSave on a peer proxies to Master over S2S.
 5. **Read-Only Fallback (`manual_branch` / no quorum):** If Master is unreachable and automatic promotion does not apply, peers serve local replicas on their local DS in read-only mode (`mode: view`, `edit: false`, key suffix `_ro`). Editing resumes once Master returns or when an autonomous branch is explicitly created.
 
@@ -290,9 +308,10 @@ stateDiagram-v2
     NewMaster --> Conflict: Split-brain (Different SHA-256 in same Epoch)
 ```
 
-- **Standard Master Failure (`priority_quorum`):** `Node-2` detects `Node-1` unreachable, polls live participants, achieves majority quorum ($\lfloor K/2 \rfloor + 1$), promotes `epoch` (`e1 -> e2`), becomes `Active Master`, and re-opens the latest replica on `DS-2`.
+- **Standard Master Failure (`priority_quorum`):** `Node-2` detects `Node-1` unreachable, polls live participants, achieves majority quorum ($\lfloor K/2 \rfloor + 1$), promotes `epoch` (`e1 -> e2`), becomes `Active Master`, and re-opens the latest replica on `DS-2`. Replicas still in **`syncing`** state cannot be promoted.
+- **Graceful Manual Handoff:** Before planned maintenance on the Active Master, click **Handoff** in the table (`POST /api/v1/resources/{uid}/handoff`) to transfer Active Master cleanly to a chosen synced participant node without waiting for failover timeouts.
 - **Isolated Minority:** Transitions safely to `readonly` (or user explicitly creates an **Autonomous Branch**).
-- **Node Recovery:** Stale nodes cannot overwrite higher `(epoch, revision)`. If divergent content arrives at identical `(epoch, revision)` with different `SHA-256`, a conflict copy `<name> (conflict <node> <time>).<ext>` is saved side-by-side and the resource enters `conflict` state.
+- **Node Recovery & Conflict Resolution:** Stale nodes cannot overwrite higher `(epoch, revision)`, and conflicting same-epoch `master-announce` packets are rejected (`epoch_conflict`). If divergent content arrives at identical `(epoch, revision)` with different `SHA-256`, a conflict copy `<name> (conflict <node> <time>).<ext>` is saved side-by-side and the resource enters `conflict` state. Click **Resolve Conflict** to download either version and choose **Keep Primary** (`keep_local`), **Accept Conflict Copy** (`accept_conflict`), or **Dismiss Flag** (`dismiss`).
 
 ---
 
@@ -301,20 +320,23 @@ When Nextcloud's standard **`onlyoffice`** connector is installed alongside `mes
 
 ---
 
-## 7. CLI (`occ`) & Background Jobs Reference
+## 7. CLI (`occ`), Metrics & Background Jobs Reference
 
-| Command / Job | Purpose |
+| Command / Endpoint / Job | Purpose |
 | --- | --- |
-| `php occ mesh:node:init` | Initialize or update node settings (`--ds-jwt-enabled`, `--allow-insecure-tls`, keys) |
+| `php occ mesh:node:init` | Initialize or update node settings (`--ds-jwt-enabled`, `--allow-insecure-tls`, `--temp-dir`, `--proxy-ssl-ca`, `--audit-retention-days`, keys) |
 | `php occ mesh:peer:add` | Connect a peer node by URL and bootstrap token |
-| `php occ mesh:status` | Output JSON with local node status, links, and resources |
-| `php occ mesh:sync` | Manually drain the `mf_sync_queue` replication queue |
+| `php occ mesh:status [--json]` | Output local node status, links, resources, and queue metrics (`--json` emits compact single-line JSON) |
+| `php occ mesh:sync` | Remove expired shares (`expired_shares_removed`), drain `mf_sync_queue`, and refresh local group shares |
 | `php occ mesh:failover <resourceUid> [--force-local]` | Probe Master or force promotion of current node |
 | `php occ mesh:nginx:config [--maps\|--locations]` | Print full Nginx snippet, `mf-maps.conf` (`--maps`), or `mf-locations.inc` (`--locations`) |
 | `php occ mesh:nginx:apply [--status]` | Apply Nginx config via privileged helper (or check helper & last apply status) |
+| `GET /api/v1/metrics[?format=prometheus]` | Admin metrics endpoint (JSON or Prometheus text format: resource counts, queue depth/max attempts, peers online/offline) |
 | `HealthCheckJob` (every 2 min) | Periodic peer reachability probe and latency measurement |
-| `SyncQueueJob` (every 1 min) | Retry pending replica deliveries to peers that were temporarily offline |
+| `SyncQueueJob` (every 1 min) | Retry pending replica deliveries, run async hashing, and execute **hourly** `mf_nonces` + `mf_audit_log` retention cleanup |
 | `AutoForceSaveJob` (every 3 min) | Safety-net `forcesave` for open active sessions on Master nodes |
+| `ReconcileSharesJob` (every 15 min) | Remove expired shares (`expires_at`), reconcile group shares, and rescan watched Mesh Folders (`mf_folders`) |
+| `GroupMembershipListener` (event-driven) | Immediately syncs `/Federation/` shares on Nextcloud `UserAddedEvent` / `UserRemovedEvent` |
 
 > [!TIP] High-Load & Air-Gapped Deployments
 > Use the `upstream keepalive` layout (`mf-maps.conf` in `http{}` + `mf-locations.inc` in `server{}`) tuned per [deployment-and-testing.md](deployment-and-testing.md#4-high-load-tuning-100-concurrent-editors-per-node), and follow [deployment-and-testing.md](deployment-and-testing.md#5-air-gapped-deployment-no-internet-access) for offline environments and internal `ca.crt` setup.
