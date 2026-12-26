@@ -88,4 +88,46 @@ class ShareMapper extends QBMapper {
             return null;
         }
     }
+
+    /**
+     * @return Share[]
+     */
+    public function findAll(): array {
+        $qb = $this->db->getQueryBuilder();
+        $qb->select('*')
+            ->from($this->getTableName())
+            ->orderBy('id', 'ASC');
+        return $this->findEntities($qb);
+    }
+
+    /**
+     * @return Share[]
+     */
+    public function findByTargetNode(string $targetNodeUid): array {
+        $qb = $this->db->getQueryBuilder();
+        $qb->select('*')
+            ->from($this->getTableName())
+            ->where($qb->expr()->eq('target_node_uid', $qb->createNamedParameter($targetNodeUid)))
+            ->orderBy('id', 'ASC');
+        return $this->findEntities($qb);
+    }
+
+    /**
+     * @return Share[]
+     */
+    public function findExpired(int $now): array {
+        $qb = $this->db->getQueryBuilder();
+        $qb->select('*')
+            ->from($this->getTableName())
+            ->where($qb->expr()->gt('expires_at', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($qb->expr()->lt('expires_at', $qb->createNamedParameter($now, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+        return $this->findEntities($qb);
+    }
+
+    public function deleteByTargetNodeUid(string $targetNodeUid): int {
+        $qb = $this->db->getQueryBuilder();
+        $qb->delete($this->getTableName())
+            ->where($qb->expr()->eq('target_node_uid', $qb->createNamedParameter($targetNodeUid)));
+        return $qb->executeStatement();
+    }
 }

@@ -312,4 +312,60 @@ class FailoverService {
 
         return $branchRes;
     }
+
+    /**
+     * Graceful manual Active Master handoff to a target participant before maintenance.
+     */
+    public function handoffMaster(string $resourceUid, string $targetNodeUid, string $actorUser = 'admin'): array {
+        $localNode = $this->topology->getLocalNode();
+        $resource = $this->resourceMapper->findByUid($resourceUid);
+        if ($resource === null) {
+            throw new RuntimeException('Resource not found: ' . $resourceUid);
+        }
+        if ($resource->getState() === Resource::STATE_SYNCING) {
+            throw new RuntimeException('Cannot hand off master while transfer is syncing.');
+        }
+
+        $targetPeer = $this->peerMapper->findOne($resourceUid, $targetNodeUid);
+        if ($targetPeer === null) {
+            throw new RuntimeException('Target node is not a participant of this resource: ' . $targetNodeUid);
+        }
+
+        $proposedEpoch = $resource->getEpoch() + 1;
+        if ($targetNodeUid === $localNode->getNodeUid()) {
+            return $this->promoteLocalToMaster($resource, $proposedEpoch, $actorUser);
+        }
+
+        $targetNode = $this->nodeMapper->findByUid($targetNodeUid);
+        if ($targetNode === null) {
+            throw new RuntimeException('Target node metadata missing: ' . $targetNodeUid);
+        }
+
+        // Flush latest revision to target before transferring authority
+        $this->replication->enqueueReplicationToPeers($resource);
+        $this->replication->processReplicationQueue(10);
+
+        $announce = $this->s2sClient->requestJson($targetNode, 'POST', '/s2s/v1/resources/' . $resourceUid . '/master-announce', [
+            'request_takeover' => true,
+            'proposed_epoch' => $proposedEpoch,
+            'requester_uid' => $localNode->getNodeUid(),
+        ], 10);
+
+        if (empty($announce['active_master_uid'])) {
+            throw new RuntimeException('Target node declined master handoff.');
+        }
+        $this->applyMasterAnnouncement($resourceUid, (string)$announce['active_master_uid'], (int)$announce['epoch'], $actorUser);
+        $this->auditLog->append($resourceUid, 'master_handoff', $targetNodeUid, $actorUser, [
+            'from' => $resource->getActiveMasterUid(),
+            'to' => (string)$announce['active_master_uid'],
+            'epoch' => (int)$announce['epoch'],
+        ]);
+
+        return [
+            'switched' => true,
+            'handoff' => true,
+            'active_master_uid' => (string)$announce['active_master_uid'],
+            'epoch' => (int)$announce['epoch'],
+        ];
+    }
 }

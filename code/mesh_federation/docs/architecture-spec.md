@@ -94,14 +94,15 @@ Table prefix: `oc_mf_*`:
 2. `mf_links`: `id`, `peer_node_uid`, `connection_mode` (`direct` | `proxy`), `proxy_path_prefix`, `allow_discovery` (bool), `allowed_groups` (JSON text), `latency_ms`, `status`, `updated_at`.
 3. `mf_resources`: `id`, `resource_uid` (UUID), `owner_user`, `local_file_id`, `local_path`, `file_name`, `mime_type`, `origin_node_uid`, `active_master_uid`, `epoch` (bigint), `revision` (bigint), `session_nonce`, `content_hash`, `failover_mode`, `state` (`synced` | `editing` | `syncing` | `readonly` | `conflict` | `autonomous`), `updated_at`.
 4. `mf_res_peers`: `id`, `resource_uid`, `node_uid`, `priority` (int), `synced_epoch`, `synced_revision`, `synced_hash`, `last_sync_at`.
-5. `mf_shares`: `id`, `resource_uid`, `target_node_uid`, `principal_type` (`user` | `group`), `principal_id`, `permissions` (read/write/reshare/admin), `created_at`.
+5. `mf_shares`: `id`, `resource_uid`, `target_node_uid`, `principal_type` (`user` | `group`), `principal_id`, `permissions` (read/write/reshare/admin), `created_at`, `expires_at`.
 6. `mf_sync_queue`: `id`, `resource_uid`, `target_node_uid`, `epoch`, `revision`, `attempts`, `next_retry_at`, `last_error`.
 7. `mf_audit_log`: `id`, `resource_uid`, `event_type`, `actor_node_uid`, `actor_user`, `details_json`, `created_at`.
 8. `mf_nonces`: `id`, `node_uid`, `nonce`, `expires_at` (unique index on `(node_uid, nonce)` for S2S replay protection).
+9. `mf_folders`: `id`, `folder_uid`, `owner_user`, `local_path`, `failover_mode`, `target_shares_json`, `last_scan_at`, `created_at` (Mesh Folder Sync watched folders).
 
 ---
 
-## 5. Implemented Stages in `/code` (Current as of `0.6.4`)
+## 5. Implemented Stages in `/code` (Current as of `0.6.5`)
 - **Stage 1:** Nextcloud app skeleton (`code/mesh_federation`) + local multi-node Docker testbed (`code/dev-cluster`: $N$ nodes of Nextcloud + PostgreSQL + Redis + OnlyOffice DS + Nginx) and VirtualBox provisioning script (`code/dev-cluster/vm/provision_vm.py`).
 - **Stage 2:** S2S cryptography (Ed25519), node and arbitrary link graph registry (`mf_nodes`, `mf_links`), CLI (`occ mesh:*`), Admin UI, and Nginx automation (`mf-nginx-apply`, `install-nginx-helper.sh`, `mf-elevate.py`, `occ mesh:nginx:apply`).
 - **Stage 3:** Federated resource registry (`mf_resources`), granular sharing with Nextcloud share sync (`NextcloudShareListener`), unshare & deletion sync (`BeforeNodeDeletedEvent`), and anti-rollback replication (`epoch`/`revision`/`sha256`).

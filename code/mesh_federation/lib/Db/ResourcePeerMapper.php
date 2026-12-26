@@ -46,4 +46,22 @@ class ResourcePeerMapper extends QBMapper {
             return null;
         }
     }
+
+    /**
+     * @return ResourcePeer[]
+     */
+    public function findByNodeUid(string $nodeUid): array {
+        $qb = $this->db->getQueryBuilder();
+        $qb->select('*')
+            ->from($this->getTableName())
+            ->where($qb->expr()->eq('node_uid', $qb->createNamedParameter($nodeUid)));
+        return $this->findEntities($qb);
+    }
+
+    public function deleteByNodeUid(string $nodeUid): int {
+        $qb = $this->db->getQueryBuilder();
+        $qb->delete($this->getTableName())
+            ->where($qb->expr()->eq('node_uid', $qb->createNamedParameter($nodeUid)));
+        return $qb->executeStatement();
+    }
 }

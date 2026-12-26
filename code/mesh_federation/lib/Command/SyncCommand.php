@@ -26,8 +26,10 @@ class SyncCommand extends Command {
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int {
+        $expired = $this->replication->removeExpiredShares();
         $stats = $this->replication->processReplicationQueue(100);
         $this->replication->syncLocalSharesForAllResources();
+        $stats['expired_shares_removed'] = $expired;
         $output->writeln((string)json_encode($stats, JSON_PRETTY_PRINT));
         return Command::SUCCESS;
     }

@@ -17,6 +17,8 @@ class CryptoService {
     private const CONFIG_PRIVATE_KEY = 'local_private_key';
     private const CONFIG_DOWNLOAD_SECRET = 'download_hmac_secret';
     private const CONFIG_JOIN_TOKEN = 'bootstrap_join_token';
+    private const CONFIG_JOIN_TOKEN_EXPIRES = 'bootstrap_token_expires_at';
+    private const CONFIG_HANDSHAKE_FAILS = 'handshake_rate_limits';
     private const CONFIG_DS_JWT_SECRET = 'ds_jwt_secret';
     private const CONFIG_DS_JWT_ENABLED = 'ds_jwt_enabled';
     private const CONFIG_ALLOW_INSECURE_TLS = 'allow_insecure_tls';
@@ -70,12 +72,95 @@ class CryptoService {
         if ($token === '') {
             $token = bin2hex(random_bytes(24));
             $this->config->setAppValue(Application::APP_ID, self::CONFIG_JOIN_TOKEN, $token);
+            $this->config->setAppValue(Application::APP_ID, self::CONFIG_JOIN_TOKEN_EXPIRES, '0');
         }
         return $token;
     }
 
-    public function setBootstrapToken(string $token): void {
+    public function setBootstrapToken(string $token, int $expiresAt = 0): void {
         $this->config->setAppValue(Application::APP_ID, self::CONFIG_JOIN_TOKEN, $token);
+        $this->config->setAppValue(Application::APP_ID, self::CONFIG_JOIN_TOKEN_EXPIRES, (string)max(0, $expiresAt));
+    }
+
+    public function getBootstrapTokenExpiresAt(): int {
+        return (int)$this->config->getAppValue(Application::APP_ID, self::CONFIG_JOIN_TOKEN_EXPIRES, '0');
+    }
+
+    public function isBootstrapTokenExpired(?int $now = null): bool {
+        $exp = $this->getBootstrapTokenExpiresAt();
+        return $exp > 0 && $exp < ($now ?? time());
+    }
+
+    /**
+     * @return array{token: string, expires_at: int}
+     */
+    public function regenerateBootstrapToken(int $ttlSeconds = 3600): array {
+        $token = bin2hex(random_bytes(24));
+        $expiresAt = $ttlSeconds > 0 ? (time() + $ttlSeconds) : 0;
+        $this->setBootstrapToken($token, $expiresAt);
+        return ['token' => $token, 'expires_at' => $expiresAt];
+    }
+
+    /**
+     * Rotate the local Ed25519 keypair and return the new base64-encoded public key.
+     */
+    public function rotateLocalKeypair(): string {
+        $keypair = sodium_crypto_sign_keypair();
+        $secretKey = sodium_crypto_sign_secretkey($keypair);
+        $publicKey = sodium_crypto_sign_publickey($keypair);
+        $this->config->setAppValue(Application::APP_ID, self::CONFIG_PRIVATE_KEY, base64_encode($secretKey));
+        return base64_encode($publicKey);
+    }
+
+    /**
+     * Track failed handshake attempts per remote IP (max 10 failures per 300s).
+     * Returns true if allowed, false if rate-limited.
+     */
+    public function checkAndRecordHandshakeFailure(string $remoteIp, int $maxAttempts = 10, int $windowSeconds = 300): bool {
+        $now = time();
+        $key = $remoteIp !== '' ? $remoteIp : 'unknown';
+        $raw = $this->config->getAppValue(Application::APP_ID, self::CONFIG_HANDSHAKE_FAILS, '{}');
+        $map = json_decode($raw, true);
+        if (!is_array($map)) {
+            $map = [];
+        }
+        $cutoff = $now - $windowSeconds;
+        foreach ($map as $ip => $timestamps) {
+            $kept = array_values(array_filter(is_array($timestamps) ? $timestamps : [], static fn ($t) => (int)$t >= $cutoff));
+            if (empty($kept)) {
+                unset($map[$ip]);
+            } else {
+                $map[$ip] = $kept;
+            }
+        }
+        $list = $map[$key] ?? [];
+        if (count($list) >= $maxAttempts) {
+            $this->config->setAppValue(Application::APP_ID, self::CONFIG_HANDSHAKE_FAILS, (string)json_encode($map));
+            return false;
+        }
+        $list[] = $now;
+        $map[$key] = $list;
+        $this->config->setAppValue(Application::APP_ID, self::CONFIG_HANDSHAKE_FAILS, (string)json_encode($map));
+        return true;
+    }
+
+    public function isHandshakeRateLimited(string $remoteIp, int $maxAttempts = 10, int $windowSeconds = 300): bool {
+        $key = $remoteIp !== '' ? $remoteIp : 'unknown';
+        $raw = $this->config->getAppValue(Application::APP_ID, self::CONFIG_HANDSHAKE_FAILS, '{}');
+        $map = json_decode($raw, true);
+        if (!is_array($map) || empty($map[$key]) || !is_array($map[$key])) {
+            return false;
+        }
+        $cutoff = time() - $windowSeconds;
+        $recent = array_filter($map[$key], static fn ($t) => (int)$t >= $cutoff);
+        return count($recent) >= $maxAttempts;
+    }
+
+    public function cleanupExpiredNonces(): int {
+        $del = $this->db->getQueryBuilder();
+        $del->delete('mf_nonces')
+            ->where($del->expr()->lt('expires_at', $del->createNamedParameter(time(), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+        return $del->executeStatement();
     }
 
     public function isDsJwtEnabled(): bool {
@@ -173,14 +258,6 @@ class CryptoService {
 
     private function consumeNonce(string $nodeUid, string $nonce): bool {
         $now = time();
-        // Probabilistic cleanup (~2% of requests) avoids DELETE contention under heavy concurrent S2S bursts
-        if (random_int(1, 50) === 1) {
-            $del = $this->db->getQueryBuilder();
-            $del->delete('mf_nonces')
-                ->where($del->expr()->lt('expires_at', $del->createNamedParameter($now, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
-            $del->executeStatement();
-        }
-
         try {
             $ins = $this->db->getQueryBuilder();
             $ins->insert('mf_nonces')
