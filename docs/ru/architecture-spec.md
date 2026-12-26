@@ -36,7 +36,7 @@ tags: [federation, nextcloud_app, architecture, specification, onlyoffice, mesh]
 1. Если `active_master_node_id == Node X`: сессия открывается на локальном `DS_X`.
 2. Если `active_master_node_id == Node Y` (`Node Y` доступен):
    - `Node X` по защищённому S2S-каналу запрашивает у `Node Y` параметры сессии.
-   - `Node Y` выдаёт единый `document.key` (детерминированный ключ активной сессии от `(resource_uid, epoch, session_nonce)`, ротируется только после закрытия сессии `status = 2` или при смене `epoch`, но не при промежуточном `ForceSave`), URL для скачивания документа с `Node Y`, URL `DS_Y` и JWT-подпись от имени `DS_Y` + `callbackUrl` напрямую на `Node Y`. При обработке callback URL файла автоматически переписывается на `ds_internal_url` Master-узла, а вызовы `ForceSave` с ведомых узлов делегируются на Master по S2S.
+   - `Node Y` выдаёт единый `document.key` (детерминированный ключ активной сессии от `(resource_uid, epoch, session_nonce)`, ротируется только после закрытия сессии `status = 2` или при смене `epoch`, но не при промежуточном `ForceSave`), URL для скачивания документа с `Node Y`, URL `DS_Y`, `editorConfig.lang` (подставляется из `viewer_lang` **до подписи JWT**) и JWT-подпись от имени `DS_Y` + `callbackUrl` напрямую на `Node Y`. При обработке callback URL файла автоматически переписывается на `ds_internal_url` Master-узла, а вызовы `ForceSave` с ведомых узлов делегируются на Master по S2S.
    - Если браузеры площадки `X` не имеют прямого доступа к `DS_Y` (закрытый контур / NAT), `Node X` прозрачно проксирует статику/WebSocket до `DS_Y` (режим `proxy` настраивается индивидуально для каждой связи в графе).
    - **Результат:** все пользователи со всех подключённых серверов работают в **одной** сессии на `DS_Y`.
 
@@ -49,9 +49,10 @@ tags: [federation, nextcloud_app, architecture, specification, onlyoffice, mesh]
    - Обработчик callback на `active_master` (`Node Y`, `OnlyofficeService::handleCallback`) проверяет JWT-подпись от `DS_Y` и принимает сохранение только если текущий узел остаётся `active_master`.
    - При `status = 6` (`ForceSave` — `autoAssembly`, `AutoForceSaveJob` или кнопка в редакторе) и `status = 2` (`MustSave` — закрытие редактора последним пользователем) файл скачивается с DS, вычисляется `SHA-256`; если содержимое изменилось (`!hash_equals`), файл атомарно обновляется в Nextcloud Storage, а **`revision` увеличивается на `+1`**.
    - При `status = 6` значение `session_nonce` сохраняется (активная сессия совместного редактирования продолжается без разрыва); при `status = 2` дополнительно **ротируется `session_nonce`**, чтобы при следующем открытии сформировался новый `document.key`.
-   - После обновления ставится задача в очередь репликации `mf_sync_queue` на все узлы-участники этого `resource_uid`.
+   - После обновления ставится задача в очередь репликации `mf_sync_queue` на все узлы-участники этого `resource_uid`. `handleCallback` отправляет задачи через `register_shutdown_function` после чистого возврата `{"error":0}` в DS (без преждевременного вывода / ошибок `headers already sent`).
+   - Обработка очереди защищена `ILockingProvider`. Файлы **`> 4 МБ`** (`INLINE_TRANSFER_LIMIT_BYTES`) передаются потоково (`pull`) в `pull_temp_dir` (по умолчанию `<datadirectory>/mf-tmp`) с проверкой `disk_free_space()` и докачкой по HTTP **`Range` (`206`)** (до 3 попыток; безопасная обработка `416`). Локальные обновления **`> 16 МБ`** (`ASYNC_HASH_THRESHOLD_BYTES`) хэшируются в фоне без блокировки WebDAV PUT.
 3. **Переключение `Epoch` (`epoch`) при смене Master:**
-   - При переключении `Active Master` (автоматический failover или принудительный перехват в `FailoverService::promoteLocalToMaster`) новый лидер выставляет **`epoch = old_epoch + 1`** (текущий `revision` сохраняется), **ротирует `session_nonce`** (меняет `document.key`, изолируя старые сессии) и рассылает `master-announce` и актуальную реплику пирам.
+   - При переключении `Active Master` (автоматический failover, принудительный перехват в `FailoverService::promoteLocalToMaster` или **плавная ручная передача `handoff`** через `POST /api/v1/resources/{uid}/handoff`) новый лидер выставляет **`epoch = old_epoch + 1`** (текущий `revision` сохраняется), **ротирует `session_nonce`** (меняет `document.key`, изолируя старые сессии) и рассылает `master-announce` и актуальную реплику пирам. Реплики в состоянии `syncing` нельзя повысить до Master или передать им владение; противоречащие пакеты `master-announce` в той же эпохе отклоняются (`epoch_conflict`).
 4. **Защита от отката и split-brain на ведомом узле (`Node X`):**
    - Принимает реплику **только если** `(incoming.epoch > local.epoch)` или `(incoming.epoch == local.epoch && incoming.revision > local.revision)`. Устаревшие пакеты отклоняются (`rejected_stale`).
    - Если `(incoming.epoch == local.epoch && incoming.revision == local.revision)`, но `SHA-256` различается — фиксируется `STATE_CONFLICT` и создаётся конфликт-копия без перезаписи.
@@ -73,23 +74,26 @@ tags: [federation, nextcloud_app, architecture, specification, onlyoffice, mesh]
 
 ### 2.5. Локальный ре-шаринг, удаление шар и синхронизация с Nextcloud Share
 - Получив ресурс на ведомом узле (`Node-1` → `Node-2`), администратор `Node-2` может расшарить его локальным пользователям/группам этого сервера как через интерфейс `Mesh Federation`, так и через стандартный интерфейс Nextcloud Files (OCS Share API).
-- Слушатель `NextcloudShareListener` (`ShareCreatedEvent` / `ShareDeletedEvent`) автоматически синхронизирует локальные шары федеративных файлов в `mf_shares` и распространяет изменения на `Active Master` и остальных участников (чтобы `Active Master` авторизовал сессию OnlyOffice для этих пользователей).
-- Удаление шар поддерживается через UI `Mesh Federation` (колонка «Доступ (Шары)», `DELETE /api/v1/resources/{uid}/shares/{shareId}`), S2S `/s2s/v1/resources/{uid}/unshare` и через отзыв стандартной шары Nextcloud, с удалением файла из `/Federation/` получателя (если на узле-получателе не осталось других шар этого ресурса, локальная реплика и запись ресурса на этом узле также полностью удаляются).
+- Слушатель `NextcloudShareListener` (`ShareCreatedEvent` / `ShareDeletedEvent`) автоматически синхронизирует локальные шары федеративных файлов в `mf_shares` и распространяет изменения на `Active Master` и остальных участников (чтобы `Active Master` авторизовал сессию OnlyOffice для этих пользователей). `GroupMembershipListener` (`UserAddedEvent` / `UserRemovedEvent`) мгновенно обновляет `/Federation/` при изменении состава групп.
+- Шары поддерживают права `R`/`R/W` и необязательный `expires_at`. `ReconcileSharesJob` (раз в 15 мин) удаляет просроченные шары, сверяет групповые шары и пересканирует отслеживаемые папки (`mf_folders`); `NodeCreatedEvent` автоматически публикует новые файлы в них, а `NodeWrittenEvent` рассылает обновления с `Origin`.
+- Удаление шар поддерживается через UI `Mesh Federation` (колонка «Доступ (Шары)», `DELETE /api/v1/resources/{uid}/shares/{shareId}`), S2S `/s2s/v1/resources/{uid}/unshare` и через отзыв стандартной шары Nextcloud, с удалением файла из `/Federation/` получателя (если на узле-получателе не осталось других шар этого ресурса, локальная реплика и запись ресурса на этом узле также полностью удаляются). При неаутентифицированных S2S-удалениях `StorageService::deleteFileForUser()` разворачивает обёртку `Trashbin` (`getWrapperStorage()`), исключая ошибки `files_trashbin/versions`.
 - Полное снятие документа с публикации поддерживается кнопкой «Удалить» в UI (`DELETE /api/v1/resources/{uid}` + S2S `/s2s/v1/resources/{uid}/delete`), а также автоматически при удалении исходного файла в Nextcloud Files (`NextcloudFileListener` на `BeforeNodeDeletedEvent`). При этом `StorageService::readContent` игнорирует файлы из `/files_trashbin/`, исключая открытие удалённых документов.
 
 ---
 
 ## 3. Безопасность S2S (Server-to-Server) взаимодействия
-- Каждый узел при инициализации генерирует асимметричную пару ключей **Ed25519** (`sodium_crypto_sign_keypair`, встроено в PHP 7.2+/8.x).
-- При добавлении связи между двумя узлами администраторы обмениваются `node_id`, URL и публичными ключами (или invite-токеном одноразовой привязки).
+- Каждый узел при инициализации генерирует асимметричную пару ключей **Ed25519** (`sodium_crypto_sign_keypair`, встроено в PHP 7.2+/8.x). Ротация ключей (`POST /api/v1/node/key/rotate`) создаёт новую пару и рассылает подписанное уведомление `/s2s/v1/key-rotate` подключённым пирам.
+- При добавлении связи между двумя узлами администраторы обмениваются `node_id`, URL и публичными ключами по `bootstrap_token`. Перевыпущенные токены имеют срок действия **1 час** (`bootstrap_token_expires_at`), а неудачные попытки рукопожатия ограничены (**10 ошибок за 300 сек → HTTP `429`**).
 - Каждый S2S-запрос подписывается:
   - заголовки `X-MF-Node-Id`, `X-MF-Timestamp`, `X-MF-Nonce`, `X-MF-Signature` (подпись Ed25519 от `METHOD + PATH + TIMESTAMP + NONCE + SHA256(BODY)`);
-  - защита от replay-атак через окно времени (±120 сек) и проверку `nonce` в таблице БД `oc_mf_nonces`.
+  - защита от replay-атак через окно времени (±120 сек) и проверку `nonce` в таблице БД `oc_mf_nonces` (очищается **раз в час** вместе с ретеншном `mf_audit_log` в `SyncQueueJob`).
+- **Транзитная ретрансляция в частичном графе (`POST /s2s/v1/relay`):** при отсутствии прямой связи (или транспортном сбое) запросы идут через связанного промежуточного пира с сохранением сквозной подписи Ed25519; разрешены только `/s2s/v1/health` и `/s2s/v1/resources/*` (без цепочек `/relay`), лимит — **3 хопа**.
+- **Проверка JWT OnlyOffice:** при включённом JWT строго проверяется `alg = HS256` и claim `nbf` (not-before).
 
 ---
 
 ## 4. Схема базы данных (PostgreSQL / Nextcloud Migrations)
-Префикс таблиц: `oc_mf_*`:
+Префикс таблиц: `oc_mf_*` (миграция `Version0002Date20261226000000` добавляет `mf_shares.expires_at` и `mf_folders`):
 1. `mf_nodes`: `id`, `node_uid` (UUID), `display_name`, `base_url`, `ds_public_url`, `ds_internal_url`, `public_key`, `is_local`, `status`, `last_seen_at`, `created_at` *(настройки JWT и TLS хранятся в `oc_appconfig`)*.
 2. `mf_links`: `id`, `peer_node_uid`, `connection_mode` (`direct` | `proxy`), `proxy_path_prefix`, `allow_discovery` (bool), `allowed_groups` (JSON-текст), `latency_ms`, `status`, `updated_at`.
 3. `mf_resources`: `id`, `resource_uid` (UUID), `owner_user`, `local_file_id`, `local_path`, `file_name`, `mime_type`, `origin_node_uid`, `active_master_uid`, `epoch` (bigint), `revision` (bigint), `session_nonce`, `content_hash`, `failover_mode`, `state` (`synced` | `editing` | `syncing` | `readonly` | `conflict` | `autonomous`), `updated_at`.
