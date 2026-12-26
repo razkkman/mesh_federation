@@ -12,7 +12,11 @@ use OCA\MeshFederation\AppInfo\Application;
 use OCA\MeshFederation\Db\Link;
 use OCA\MeshFederation\Db\LinkMapper;
 use OCA\MeshFederation\Db\NodeMapper;
+use OCA\MeshFederation\Db\ResourceMapper;
+use OCA\MeshFederation\Db\ResourcePeerMapper;
+use OCA\MeshFederation\Db\ShareMapper;
 use OCA\MeshFederation\Db\SyncQueueMapper;
+use OCA\MeshFederation\Service\CryptoService;
 use OCA\MeshFederation\Service\NginxApplyService;
 use OCA\MeshFederation\Service\NginxConfigService;
 use OCA\MeshFederation\Service\TopologyService;
@@ -33,6 +37,10 @@ class AdminApiController extends Controller {
         private NodeMapper $nodeMapper,
         private LinkMapper $linkMapper,
         private SyncQueueMapper $syncQueueMapper,
+        private ResourceMapper $resourceMapper,
+        private ResourcePeerMapper $peerMapper,
+        private ShareMapper $shareMapper,
+        private CryptoService $crypto,
     ) {
         parent::__construct(Application::APP_ID, $request);
     }
@@ -79,9 +87,120 @@ class AdminApiController extends Controller {
             $dsJwtEnabled,
             $allowInsecureTls
         );
+        if (array_key_exists('pull_temp_dir', $data)) {
+            $this->topology->setPullTempDir((string)$data['pull_temp_dir']);
+        }
+        if (array_key_exists('proxy_ssl_ca_path', $data)) {
+            try {
+                $this->topology->setProxySslCaPath((string)$data['proxy_ssl_ca_path']);
+            } catch (\Throwable $e) {
+                return new DataResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+            }
+        }
+        if (array_key_exists('audit_retention_days', $data) && is_numeric($data['audit_retention_days'])) {
+            $this->topology->setAuditRetentionDays((int)$data['audit_retention_days']);
+        }
         $snapshot = $this->topology->getTopologySnapshot();
         $snapshot['nginx_apply'] = $this->nginxApply->applyIfAvailable();
         return new DataResponse($snapshot);
+    }
+
+    public function regenerateToken(): DataResponse {
+        $ttl = (int)$this->request->getParam('ttl_seconds', 3600);
+        if ($ttl < 0 || $ttl > 604800) {
+            $ttl = 3600;
+        }
+        return new DataResponse($this->crypto->regenerateBootstrapToken($ttl));
+    }
+
+    public function rotateKey(): DataResponse {
+        try {
+            return new DataResponse($this->topology->rotateLocalKeysAndBroadcast());
+        } catch (\Throwable $e) {
+            return new DataResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+        }
+    }
+
+    public function getMetrics(): Response {
+        $resources = $this->resourceMapper->findAll();
+        $stateCounts = [
+            'synced' => 0,
+            'syncing' => 0,
+            'editing' => 0,
+            'readonly' => 0,
+            'conflict' => 0,
+            'autonomous' => 0,
+        ];
+        foreach ($resources as $r) {
+            $st = $r->getState();
+            $stateCounts[$st] = ($stateCounts[$st] ?? 0) + 1;
+        }
+
+        $queue = $this->syncQueueMapper->findAll();
+        $now = time();
+        $oldestAge = 0;
+        $maxAttempts = 0;
+        foreach ($queue as $q) {
+            $age = max(0, $now - $q->getNextRetryAt());
+            if ($age > $oldestAge) {
+                $oldestAge = $age;
+            }
+            if ($q->getAttempts() > $maxAttempts) {
+                $maxAttempts = $q->getAttempts();
+            }
+        }
+
+        $peersOnline = 0;
+        $peersOffline = 0;
+        foreach ($this->nodeMapper->findPeers() as $p) {
+            if ($p->getStatus() === 'online') {
+                $peersOnline++;
+            } else {
+                $peersOffline++;
+            }
+        }
+
+        $nginx = $this->nginxApply->status();
+        $payload = [
+            'resources_total' => count($resources),
+            'resources_by_state' => $stateCounts,
+            'sync_queue_depth' => count($queue),
+            'sync_queue_oldest_overdue_seconds' => $oldestAge,
+            'sync_queue_max_attempts' => $maxAttempts,
+            'peers_online' => $peersOnline,
+            'peers_offline' => $peersOffline,
+            'nginx_helper_installed' => (bool)$nginx['helper_installed'],
+            'nginx_last_apply_ok' => is_array($nginx['last_apply']) ? (bool)($nginx['last_apply']['ok'] ?? false) : null,
+            'timestamp' => $now,
+        ];
+
+        if (strtolower((string)$this->request->getParam('format', 'json')) === 'prometheus') {
+            $lines = [
+                '# HELP mf_resources_total Total federated resources on this node',
+                '# TYPE mf_resources_total gauge',
+                'mf_resources_total ' . count($resources),
+                '# HELP mf_resources_state Federated resources by state',
+                '# TYPE mf_resources_state gauge',
+            ];
+            foreach ($stateCounts as $st => $cnt) {
+                $lines[] = sprintf('mf_resources_state{state="%s"} %d', $st, $cnt);
+            }
+            $lines[] = '# HELP mf_sync_queue_depth Pending items in replication queue';
+            $lines[] = '# TYPE mf_sync_queue_depth gauge';
+            $lines[] = 'mf_sync_queue_depth ' . count($queue);
+            $lines[] = '# HELP mf_peers_online Online peer nodes';
+            $lines[] = '# TYPE mf_peers_online gauge';
+            $lines[] = 'mf_peers_online ' . $peersOnline;
+            $lines[] = '# HELP mf_peers_offline Offline peer nodes';
+            $lines[] = '# TYPE mf_peers_offline gauge';
+            $lines[] = 'mf_peers_offline ' . $peersOffline;
+            $lines[] = '# HELP mf_sync_queue_max_attempts Maximum retry attempts in queue';
+            $lines[] = '# TYPE mf_sync_queue_max_attempts gauge';
+            $lines[] = 'mf_sync_queue_max_attempts ' . $maxAttempts;
+            return new DataDownloadResponse(implode("\n", $lines) . "\n", 'metrics.prom', 'text/plain; version=0.0.4; charset=utf-8');
+        }
+
+        return new DataResponse($payload);
     }
 
     public function addPeer(): DataResponse {
@@ -131,13 +250,31 @@ class AdminApiController extends Controller {
         if ($node === null || $node->getIsLocal()) {
             return new DataResponse(['error' => 'Peer not found'], Http::STATUS_NOT_FOUND);
         }
+        $force = in_array(strtolower((string)$this->request->getParam('force', '0')), ['1', 'true', 'yes'], true);
+        $activePeers = $this->peerMapper->findByNodeUid($nodeUid);
+        if (!empty($activePeers) && !$force) {
+            $uids = array_values(array_unique(array_map(static fn ($rp): string => $rp->getResourceUid(), $activePeers)));
+            return new DataResponse([
+                'error' => 'Peer participates in active resources; pass force=1 to remove and recalculate quorum.',
+                'code' => 'peer_has_active_resources',
+                'resources' => $uids,
+                'count' => count($uids),
+            ], Http::STATUS_CONFLICT);
+        }
+
         $link = $this->linkMapper->findByPeerUid($nodeUid);
         if ($link !== null) {
             $this->linkMapper->delete($link);
         }
+        $this->peerMapper->deleteByNodeUid($nodeUid);
+        $this->shareMapper->deleteByTargetNodeUid($nodeUid);
         $this->syncQueueMapper->deleteByTargetNodeUid($nodeUid);
         $this->nodeMapper->delete($node);
-        return new DataResponse(['deleted' => $nodeUid, 'nginx_apply' => $this->nginxApply->applyIfAvailable()]);
+        return new DataResponse([
+            'deleted' => $nodeUid,
+            'removed_memberships' => count($activePeers),
+            'nginx_apply' => $this->nginxApply->applyIfAvailable(),
+        ]);
     }
 
     private function isValidHttpUrl(string $url): bool {

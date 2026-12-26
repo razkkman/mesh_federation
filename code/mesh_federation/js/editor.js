@@ -130,10 +130,16 @@
         return data;
     }
 
-    function showError(msg) {
+    function showNotice(msg, isError = false) {
         const box = document.getElementById('mf-ed-error');
+        if (!box) return;
         box.style.display = 'block';
+        box.style.borderColor = isError ? '#dc2626' : '#16a34a';
         box.textContent = msg;
+    }
+
+    function showError(msg) {
+        showNotice(msg, true);
     }
 
     function loadScript(src) {
@@ -148,7 +154,7 @@
 
     async function initEditor() {
         try {
-            const session = await api('/api/v1/resources/' + encodeURIComponent(resourceUid) + '/session');
+            const session = await api('/api/v1/resources/' + encodeURIComponent(resourceUid) + '/session?lang=' + encodeURIComponent(I18N.getLang()));
             const res = session.resource || {};
 
             document.getElementById('mf-ed-title').textContent = res.file_name || resourceUid;
@@ -225,7 +231,8 @@
         forcesaveBtn.addEventListener('click', async () => {
             try {
                 const res = await api('/api/v1/resources/' + encodeURIComponent(resourceUid) + '/forcesave', 'POST', {});
-                alert(t('ed_forcesave_sent', { res: JSON.stringify(res) }));
+                const code = (res && res.error !== undefined) ? res.error : (res.http_status ?? 'ok');
+                showNotice(t('ed_forcesave_sent', { res: String(code === 0 ? 'OK' : code) }), false);
             } catch (e) {
                 showError(t('ed_forcesave_err', { err: e.message }));
             }
@@ -237,8 +244,11 @@
         failoverBtn.addEventListener('click', async () => {
             try {
                 const res = await api('/api/v1/resources/' + encodeURIComponent(resourceUid) + '/failover', 'POST', { force_local: false });
-                alert(t('ed_failover_res', { res: JSON.stringify(res) }));
-                window.location.reload();
+                const summary = res.switched
+                    ? t('failover_switched', { master: res.active_master_uid || '-', epoch: res.epoch ?? '-' })
+                    : (res.reason === 'no_quorum' ? t('failover_no_quorum', { votes: res.votes ?? 0, needed: res.quorum_needed ?? 0 }) : (res.reason || 'unchanged'));
+                showNotice(t('ed_failover_res', { res: summary }), false);
+                setTimeout(() => window.location.reload(), 900);
             } catch (e) {
                 showError(t('ed_failover_err', { err: e.message }));
             }

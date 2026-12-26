@@ -9,31 +9,34 @@ declare(strict_types=1);
 namespace OCA\MeshFederation\Listener;
 
 use OCA\MeshFederation\Db\ResourceMapper;
+use OCA\MeshFederation\Service\FolderSyncService;
 use OCA\MeshFederation\Service\ReplicationService;
 use OCA\MeshFederation\Service\TopologyService;
 use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventListener;
 use OCP\Files\Events\Node\BeforeNodeDeletedEvent;
+use OCP\Files\Events\Node\NodeCreatedEvent;
 use OCP\Files\Events\Node\NodeWrittenEvent;
 use OCP\Files\File;
 
 /**
- * Syncs source file deletions and direct local file updates in Nextcloud Files with Mesh Federation.
+ * Syncs source file deletions, direct local file updates, and Mesh Folder additions with Mesh Federation.
  *
- * @implements IEventListener<BeforeNodeDeletedEvent|NodeWrittenEvent>
+ * @implements IEventListener<BeforeNodeDeletedEvent|NodeWrittenEvent|NodeCreatedEvent>
  */
 class NextcloudFileListener implements IEventListener {
     public function __construct(
         private ResourceMapper $resourceMapper,
         private TopologyService $topology,
         private ReplicationService $replication,
+        private ?FolderSyncService $folderSync = null,
     ) {}
 
     public function handle(Event $event): void {
-        if ($event instanceof NodeWrittenEvent && ReplicationService::isSuppressingFileWriteEvents()) {
+        if (($event instanceof NodeWrittenEvent || $event instanceof NodeCreatedEvent) && ReplicationService::isSuppressingFileWriteEvents()) {
             return;
         }
-        if (!($event instanceof BeforeNodeDeletedEvent) && !($event instanceof NodeWrittenEvent)) {
+        if (!($event instanceof BeforeNodeDeletedEvent) && !($event instanceof NodeWrittenEvent) && !($event instanceof NodeCreatedEvent)) {
             return;
         }
 
@@ -42,7 +45,16 @@ class NextcloudFileListener implements IEventListener {
             return;
         }
         $path = $node->getPath();
-        if (str_contains($path, '/files_trashbin/') || str_contains($path, '/files_versions/')) {
+        if (str_contains($path, '/files_trashbin/') || str_contains($path, '/files_versions/') || str_contains($path, '/Federation/')) {
+            return;
+        }
+
+        if ($event instanceof NodeCreatedEvent) {
+            try {
+                $this->folderSync?->handleFileCreated($node);
+            } catch (\Throwable) {
+                // Never block standard Nextcloud uploads
+            }
             return;
         }
 

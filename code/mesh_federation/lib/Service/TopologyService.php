@@ -252,12 +252,90 @@ class TopologyService {
         return [
             'local_node' => $local?->toPublicArray(),
             'bootstrap_token' => $this->crypto->getOrCreateBootstrapToken(),
+            'bootstrap_token_expires_at' => $this->crypto->getBootstrapTokenExpiresAt(),
             'ds_jwt_enabled' => $this->crypto->isDsJwtEnabled(),
             'has_ds_jwt_secret' => $this->crypto->getRawStoredDsJwtSecret() !== '',
             'allow_insecure_tls' => $this->crypto->isAllowInsecureTls(),
+            'pull_temp_dir' => $this->getPullTempDir(),
+            'proxy_ssl_ca_path' => $this->getProxySslCaPath(),
+            'audit_retention_days' => $this->getAuditRetentionDays(),
             'system_config' => $this->getSystemConfigStatus(),
             'nodes' => $nodes,
             'links' => $links,
+        ];
+    }
+
+    public function getPullTempDir(): string {
+        return trim((string)$this->config->getAppValue(\OCA\MeshFederation\AppInfo\Application::APP_ID, 'pull_temp_dir', ''));
+    }
+
+    public function setPullTempDir(string $dir): void {
+        $this->config->setAppValue(\OCA\MeshFederation\AppInfo\Application::APP_ID, 'pull_temp_dir', trim($dir));
+    }
+
+    public function getProxySslCaPath(): string {
+        return trim((string)$this->config->getAppValue(\OCA\MeshFederation\AppInfo\Application::APP_ID, 'proxy_ssl_ca_path', ''));
+    }
+
+    public function setProxySslCaPath(string $path): void {
+        $clean = trim($path);
+        if ($clean !== '' && !preg_match('#^/[a-zA-Z0-9/_.\-]+$#', $clean)) {
+            throw new RuntimeException('Invalid proxy_ssl_ca_path: must be a safe absolute file path.');
+        }
+        $this->config->setAppValue(\OCA\MeshFederation\AppInfo\Application::APP_ID, 'proxy_ssl_ca_path', $clean);
+    }
+
+    public function getAuditRetentionDays(): int {
+        $days = (int)$this->config->getAppValue(\OCA\MeshFederation\AppInfo\Application::APP_ID, 'audit_retention_days', '180');
+        return $days >= 1 ? $days : 180;
+    }
+
+    public function setAuditRetentionDays(int $days): void {
+        $this->config->setAppValue(\OCA\MeshFederation\AppInfo\Application::APP_ID, 'audit_retention_days', (string)max(1, min(3650, $days)));
+    }
+
+    /**
+     * Rotate local Ed25519 keypair, update mf_nodes, and notify linked peers signed with the old key.
+     */
+    public function rotateLocalKeysAndBroadcast(): array {
+        $local = $this->getLocalNode();
+        $newPub = sodium_crypto_sign_keypair();
+        $newSecret = sodium_crypto_sign_secretkey($newPub);
+        $newPublicB64 = base64_encode(sodium_crypto_sign_publickey($newPub));
+
+        $notified = [];
+        $failed = [];
+        foreach ($this->linkMapper->findAll() as $link) {
+            $peer = $this->nodeMapper->findByUid($link->getPeerNodeUid());
+            if ($peer === null || $peer->getIsLocal()) {
+                continue;
+            }
+            try {
+                // Signed with the CURRENT private key before swapping locally
+                $this->s2sClient->requestJson($peer, 'POST', '/s2s/v1/key-rotate', [
+                    'node_uid' => $local->getNodeUid(),
+                    'new_public_key' => $newPublicB64,
+                ], 8);
+                $notified[] = $peer->getNodeUid();
+            } catch (\Throwable $e) {
+                $failed[] = ['node_uid' => $peer->getNodeUid(), 'error' => $e->getMessage()];
+            }
+        }
+
+        $this->config->setAppValue(\OCA\MeshFederation\AppInfo\Application::APP_ID, 'local_private_key', base64_encode($newSecret));
+        $local->setPublicKey($newPublicB64);
+        $local->setLastSeenAt(time());
+        $this->nodeMapper->update($local);
+
+        $this->auditLog->append('', 'node_key_rotated', $local->getNodeUid(), 'admin', [
+            'notified' => $notified,
+            'failed' => $failed,
+        ]);
+
+        return [
+            'public_key' => $newPublicB64,
+            'notified' => $notified,
+            'failed' => $failed,
         ];
     }
 
@@ -323,9 +401,9 @@ class TopologyService {
         }
 
         $needleLower = mb_strtolower($needle, 'UTF-8');
-        $candidates = $this->groupManager->search($needle, 100);
+        $candidates = $this->groupManager->search($needle, 200);
         if (empty($candidates)) {
-            $candidates = $this->groupManager->search('', 500);
+            $candidates = $this->groupManager->search('', 2000);
         }
 
         $displayExact = null;
@@ -372,9 +450,10 @@ class TopologyService {
      *
      * @return array{users: array<int, array{id: string, display_name: string}>, groups: array<int, array{id: string, display_name: string}>}
      */
-    public function listLocalPrincipals(int $limit = 500): array {
+    public function listLocalPrincipals(int $limit = 500, string $query = ''): array {
+        $needle = trim($query);
         $users = [];
-        foreach ($this->userManager->search('', $limit) as $u) {
+        foreach ($this->userManager->search($needle, $limit) as $u) {
             $uid = $u->getUID();
             $disp = trim((string)$u->getDisplayName());
             $users[$uid] = [
@@ -384,7 +463,7 @@ class TopologyService {
         }
 
         $groups = [];
-        foreach ($this->groupManager->search('', $limit) as $g) {
+        foreach ($this->groupManager->search($needle, $limit) as $g) {
             $gid = $g->getGID();
             $disp = trim((string)$g->getDisplayName());
             $groups[$gid] = [
@@ -405,7 +484,7 @@ class TopologyService {
     /**
      * Discover users and groups for a local or remote target node without failing if remote discovery is unavailable.
      */
-    public function discoverPrincipalsForNode(string $nodeUid): array {
+    public function discoverPrincipalsForNode(string $nodeUid, string $query = '', int $limit = 500): array {
         $localNode = $this->getLocalNode();
         $targetUid = trim($nodeUid) !== '' ? trim($nodeUid) : $localNode->getNodeUid();
         $targetNode = $this->nodeMapper->findByUid($targetUid);
@@ -414,7 +493,7 @@ class TopologyService {
         }
 
         if ($targetNode->getIsLocal() || $targetUid === $localNode->getNodeUid()) {
-            $local = $this->listLocalPrincipals(500);
+            $local = $this->listLocalPrincipals($limit, $query);
             return [
                 'node_uid' => $targetNode->getNodeUid(),
                 'display_name' => $targetNode->getDisplayName(),
@@ -445,12 +524,20 @@ class TopologyService {
         try {
             $resp = $this->s2sClient->requestJson($targetNode, 'GET', '/s2s/v1/discovery/principals', [], 6);
             $discoveryEnabled = (bool)($resp['discovery_enabled'] ?? true);
+            $users = is_array($resp['users'] ?? null) ? array_values($resp['users']) : [];
+            $groups = is_array($resp['groups'] ?? null) ? array_values($resp['groups']) : [];
+            $qFold = mb_strtolower(trim($query), 'UTF-8');
+            if ($qFold !== '') {
+                $filterFn = static fn (array $it): bool => str_contains(mb_strtolower((string)($it['id'] ?? '') . ' ' . (string)($it['display_name'] ?? ''), 'UTF-8'), $qFold);
+                $users = array_values(array_filter($users, $filterFn));
+                $groups = array_values(array_filter($groups, $filterFn));
+            }
             return [
                 'node_uid' => $targetNode->getNodeUid(),
                 'display_name' => $targetNode->getDisplayName(),
                 'is_local' => false,
-                'users' => is_array($resp['users'] ?? null) ? array_values($resp['users']) : [],
-                'groups' => is_array($resp['groups'] ?? null) ? array_values($resp['groups']) : [],
+                'users' => array_slice($users, 0, $limit),
+                'groups' => array_slice($groups, 0, $limit),
                 'scoped' => (bool)($resp['scoped'] ?? false),
                 'discovery_enabled' => $discoveryEnabled,
                 'discovery_available' => $discoveryEnabled,

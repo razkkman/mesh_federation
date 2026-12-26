@@ -21,6 +21,7 @@ use OCA\MeshFederation\Service\CryptoService;
 use OCA\MeshFederation\Service\FailoverService;
 use OCA\MeshFederation\Service\OnlyofficeService;
 use OCA\MeshFederation\Service\ReplicationService;
+use OCA\MeshFederation\Service\S2sClient;
 use OCA\MeshFederation\Service\StorageService;
 use OCA\MeshFederation\Service\TopologyService;
 use OCP\AppFramework\Controller;
@@ -50,6 +51,7 @@ class S2sController extends Controller {
         private ResourcePeerMapper $peerMapper,
         private IUserManager $userManager,
         private IGroupManager $groupManager,
+        private ?S2sClient $s2sClient = null,
     ) {
         parent::__construct(Application::APP_ID, $request);
     }
@@ -64,9 +66,19 @@ class S2sController extends Controller {
             return new DataResponse(['error' => 'Invalid JSON'], Http::STATUS_BAD_REQUEST);
         }
 
+        $remoteIp = (string)$this->request->getRemoteAddress();
+        if ($this->crypto->isHandshakeRateLimited($remoteIp)) {
+            return new DataResponse(['error' => 'Too many failed handshake attempts'], 429);
+        }
+
         $expectedToken = $this->crypto->getOrCreateBootstrapToken();
         $providedToken = (string)($payload['bootstrap_token'] ?? '');
+        if ($this->crypto->isBootstrapTokenExpired()) {
+            $this->crypto->checkAndRecordHandshakeFailure($remoteIp);
+            return new DataResponse(['error' => 'Bootstrap token has expired'], Http::STATUS_FORBIDDEN);
+        }
         if ($expectedToken === '' || !hash_equals($expectedToken, $providedToken)) {
+            $this->crypto->checkAndRecordHandshakeFailure($remoteIp);
             return new DataResponse(['error' => 'Invalid bootstrap token'], Http::STATUS_FORBIDDEN);
         }
 
@@ -96,6 +108,82 @@ class S2sController extends Controller {
             'accepted' => true,
             'node' => $local->toPublicArray(),
         ]);
+    }
+
+    #[PublicPage]
+    #[NoAdminRequired]
+    #[NoCSRFRequired]
+    public function rotatePeerKey(): DataResponse {
+        $raw = file_get_contents('php://input') ?: '{}';
+        $sender = $this->verifySignedCaller($raw);
+        if ($sender === null) {
+            return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
+        }
+        $payload = json_decode($raw, true);
+        $newPub = is_array($payload) ? trim((string)($payload['new_public_key'] ?? '')) : '';
+        $decoded = base64_decode($newPub, true);
+        if ($decoded === false || strlen($decoded) !== SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES) {
+            return new DataResponse(['error' => 'Invalid Ed25519 public key'], Http::STATUS_BAD_REQUEST);
+        }
+        $sender->setPublicKey($newPub);
+        $sender->setLastSeenAt(time());
+        $this->nodeMapper->update($sender);
+        return new DataResponse(['rotated' => true, 'node_uid' => $sender->getNodeUid()]);
+    }
+
+    #[PublicPage]
+    #[NoAdminRequired]
+    #[NoCSRFRequired]
+    public function relay(): DataResponse {
+        $raw = file_get_contents('php://input') ?: '{}';
+        $sender = $this->verifySignedCaller($raw);
+        if ($sender === null) {
+            return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
+        }
+        if ($this->linkMapper->findByPeerUid($sender->getNodeUid()) === null) {
+            return new DataResponse(['error' => 'Sender is not a linked peer'], Http::STATUS_FORBIDDEN);
+        }
+        if ($this->s2sClient === null) {
+            return new DataResponse(['error' => 'Relay client unavailable'], Http::STATUS_BAD_GATEWAY);
+        }
+
+        $payload = json_decode($raw, true);
+        if (!is_array($payload)) {
+            return new DataResponse(['error' => 'Invalid JSON'], Http::STATUS_BAD_REQUEST);
+        }
+        $targetUid = trim((string)($payload['target_node_uid'] ?? ''));
+        $method = strtoupper(trim((string)($payload['method'] ?? 'POST')));
+        $path = (string)($payload['path'] ?? '');
+        $body = (string)($payload['body'] ?? '');
+        $hops = (int)($payload['hops'] ?? 0);
+        $signedHeaders = is_array($payload['signed_headers'] ?? null) ? $payload['signed_headers'] : [];
+
+        if ($hops <= 0 || $hops > 3) {
+            return new DataResponse(['error' => 'Relay hop limit exceeded'], Http::STATUS_BAD_REQUEST);
+        }
+        if (!in_array($method, ['GET', 'POST', 'PUT'], true)) {
+            return new DataResponse(['error' => 'Unsupported relay HTTP method'], Http::STATUS_BAD_REQUEST);
+        }
+        $allowedPath = ($path === '/index.php/apps/mesh_federation/s2s/v1/health')
+            || str_starts_with($path, '/index.php/apps/mesh_federation/s2s/v1/resources/');
+        if (!$allowedPath || str_contains($path, '..') || str_contains($path, '/relay')) {
+            return new DataResponse(['error' => 'Relay path not permitted'], Http::STATUS_FORBIDDEN);
+        }
+        if ($this->linkMapper->findByPeerUid($targetUid) === null) {
+            return new DataResponse(['error' => 'Target node is not directly linked from this relay'], Http::STATUS_NOT_FOUND);
+        }
+        $targetNode = $this->nodeMapper->findByUid($targetUid);
+        if ($targetNode === null || $targetNode->getIsLocal() || $targetUid === $sender->getNodeUid()) {
+            return new DataResponse(['error' => 'Invalid relay target'], Http::STATUS_BAD_REQUEST);
+        }
+
+        try {
+            $forwarded = $this->s2sClient->forwardSignedRequest($targetNode, $method, $path, $body, $signedHeaders, 12);
+            $decoded = json_decode($forwarded['body'], true);
+            return new DataResponse(is_array($decoded) ? $decoded : ['raw' => $forwarded['body']], $forwarded['status']);
+        } catch (\Throwable $e) {
+            return new DataResponse(['error' => 'Relay forwarding failed: ' . $e->getMessage()], Http::STATUS_BAD_GATEWAY);
+        }
     }
 
     #[PublicPage]
@@ -150,13 +238,15 @@ class S2sController extends Controller {
 
         $canWrite = ($perms & Share::PERM_WRITE) === Share::PERM_WRITE;
         $displayName = (string)($payload['viewer_display_name'] ?? $rawUserId);
+        $viewerLang = (string)($payload['viewer_lang'] ?? 'en');
 
         $session = $this->onlyoffice->buildMasterEditorConfig(
             $resource,
             $rawUserId,
             $displayName,
             $sender->getNodeUid(),
-            $canWrite
+            $canWrite,
+            $viewerLang
         );
         return new DataResponse($session);
     }
@@ -322,7 +412,8 @@ class S2sController extends Controller {
             return new DataResponse(['error' => 'Sender is not a participant of this resource'], Http::STATUS_FORBIDDEN);
         }
         @set_time_limit(0);
-        return $this->storage->buildDownloadResponse($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
+        $range = (string)$this->request->getHeader('Range');
+        return $this->storage->buildDownloadResponse($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId(), $range);
     }
 
     private function scheduleBackgroundQueueDrain(): void {

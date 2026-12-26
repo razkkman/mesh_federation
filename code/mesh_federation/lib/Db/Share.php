@@ -23,6 +23,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setPermissions(int $permissions)
  * @method int getCreatedAt()
  * @method void setCreatedAt(int $createdAt)
+ * @method int getExpiresAt()
+ * @method void setExpiresAt(int $expiresAt)
  */
 class Share extends Entity {
     public const PERM_READ = 1;
@@ -37,11 +39,18 @@ class Share extends Entity {
     protected ?string $principalId = null;
     protected ?int $permissions = null;
     protected ?int $createdAt = null;
+    protected ?int $expiresAt = null;
 
     public function __construct() {
         $this->addType('id', 'integer');
         $this->addType('permissions', 'integer');
         $this->addType('createdAt', 'integer');
+        $this->addType('expiresAt', 'integer');
+    }
+
+    public function isExpired(?int $now = null): bool {
+        $exp = (int)($this->getExpiresAt() ?? 0);
+        return $exp > 0 && $exp < ($now ?? time());
     }
 
     public function canRead(): bool {
@@ -63,6 +72,7 @@ class Share extends Entity {
             'principal_id' => $this->getPrincipalId(),
             'permissions' => $this->getPermissions(),
             'created_at' => $this->getCreatedAt(),
+            'expires_at' => (int)($this->getExpiresAt() ?? 0),
         ];
     }
 }

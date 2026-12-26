@@ -10,6 +10,7 @@ namespace OCA\MeshFederation\Service;
 
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\DataDownloadResponse;
+use OCP\AppFramework\Http\DataResponse;
 use OCP\AppFramework\Http\StreamResponse;
 use OCP\Files\File;
 use OCP\Files\Folder;
@@ -102,9 +103,14 @@ class StorageService {
     }
 
     /**
-     * Build a zero-RAM HTTP streaming download response (with 0-byte fallback for Nextcloud StreamResponse).
+     * Build a zero-RAM HTTP streaming download response with HTTP Range (resume) support.
      */
-    public function buildDownloadResponse(string $userId, string $relativePath, int $fileId = 0): StreamResponse|DataDownloadResponse {
+    public function buildDownloadResponse(
+        string $userId,
+        string $relativePath,
+        int $fileId = 0,
+        string $rangeHeader = '',
+    ): StreamResponse|DataDownloadResponse|DataResponse {
         $info = $this->openReadStreamForUser($userId, $relativePath, $fileId);
         $fileName = (string)$info['file_name'];
         $mimeType = (string)$info['mime_type'];
@@ -122,12 +128,62 @@ class StorageService {
             $safeAscii = 'download';
         }
         $encodedName = rawurlencode(str_replace(["\r", "\n"], '', $fileName));
-        return new StreamResponse($info['stream'], Http::STATUS_OK, [
+        $baseHeaders = [
             'Content-Type' => $mimeType !== '' ? $mimeType : 'application/octet-stream',
-            'Content-Length' => (string)$size,
             'Content-Disposition' => sprintf('attachment; filename="%s"; filename*=UTF-8\'\'%s', $safeAscii, $encodedName),
+            'Accept-Ranges' => 'bytes',
             'X-Accel-Buffering' => 'no',
-        ]);
+        ];
+
+        $rangeHeader = trim($rangeHeader);
+        if ($rangeHeader !== '' && preg_match('/^bytes=(\d*)-(\d*)$/', $rangeHeader, $m)) {
+            $start = $m[1] !== '' ? (int)$m[1] : 0;
+            $end = $m[2] !== '' ? (int)$m[2] : ($size - 1);
+            if ($m[1] === '' && $m[2] !== '') {
+                $suffix = (int)$m[2];
+                $start = max(0, $size - $suffix);
+                $end = $size - 1;
+            }
+            if ($start >= $size || $start > $end) {
+                if (is_resource($info['stream'])) {
+                    @fclose($info['stream']);
+                }
+                $resp = new DataResponse(['error' => 'Range Not Satisfiable'], 416);
+                $resp->addHeader('Content-Range', 'bytes */' . $size);
+                return $resp;
+            }
+            $end = min($end, $size - 1);
+            $length = $end - $start + 1;
+            $stream = $info['stream'];
+            if ($start > 0) {
+                fseek($stream, $start);
+            }
+            $rangeHeaders = array_merge($baseHeaders, [
+                'Content-Length' => (string)$length,
+                'Content-Range' => sprintf('bytes %d-%d/%d', $start, $end, $size),
+            ]);
+            if ($end === $size - 1) {
+                return new StreamResponse($stream, Http::STATUS_PARTIAL_CONTENT, $rangeHeaders);
+            }
+            // Copy bounded range into a temp stream so StreamResponse emits exactly $length bytes cleanly.
+            $bounded = fopen('php://temp/maxmemory:4194304', 'w+b');
+            if ($bounded === false) {
+                @fclose($stream);
+                throw new RuntimeException('Failed to allocate bounded range stream.');
+            }
+            try {
+                stream_copy_to_stream($stream, $bounded, $length);
+                rewind($bounded);
+            } finally {
+                if (is_resource($stream)) {
+                    @fclose($stream);
+                }
+            }
+            return new StreamResponse($bounded, Http::STATUS_PARTIAL_CONTENT, $rangeHeaders);
+        }
+
+        $baseHeaders['Content-Length'] = (string)$size;
+        return new StreamResponse($info['stream'], Http::STATUS_OK, $baseHeaders);
     }
 
     /**

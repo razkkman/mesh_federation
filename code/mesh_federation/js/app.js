@@ -39,7 +39,10 @@
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) {
             const msg = [data.message || data.error || ('HTTP ' + resp.status), data.detail].filter(Boolean).join(' — ');
-            throw new Error(msg);
+            const err = new Error(msg);
+            err.status = resp.status;
+            err.data = data;
+            throw err;
         }
         return data;
     }
@@ -145,6 +148,28 @@
             ? t('local_node_jwt_set_ph')
             : t('local_node_jwt_unset_ph');
         document.getElementById('mf-local-bootstrap-token').value = data.bootstrap_token || '';
+        const expEl = document.getElementById('mf-token-expiry');
+        if (expEl) {
+            const exp = Number(data.bootstrap_token_expires_at || 0);
+            expEl.textContent = exp > 0
+                ? t('token_expires_at', { time: new Date(exp * 1000).toLocaleString() })
+                : t('token_no_expiry');
+        }
+        const tempEl = document.getElementById('mf-node-temp-dir');
+        if (tempEl) tempEl.value = data.pull_temp_dir || '';
+        const caEl = document.getElementById('mf-node-proxy-ca');
+        if (caEl) caEl.value = data.proxy_ssl_ca_path || '';
+        const retEl = document.getElementById('mf-node-retention');
+        if (retEl) retEl.value = data.audit_retention_days || 180;
+
+        const httpWarn = document.getElementById('mf-http-warning');
+        if (httpWarn) {
+            const httpNodes = (data.nodes || []).filter((n) => String(n.base_url || '').toLowerCase().startsWith('http://'));
+            httpWarn.style.display = httpNodes.length > 0 ? 'block' : 'none';
+            if (httpNodes.length > 0) {
+                httpWarn.textContent = t('warn_plaintext_http', { count: httpNodes.length });
+            }
+        }
 
         const sysCfg = data.system_config || {};
         const sysStatusEl = document.getElementById('mf-syscfg-status');
@@ -201,6 +226,7 @@
                 <td><span class="mf-badge ${esc(n.status)}">${esc(n.status)} (${esc(link.latency_ms)} ms)</span></td>
                 <td class="mf-actions">
                     <button type="button" class="mf-btn mf-probe-btn" data-uid="${esc(n.node_uid)}" data-tip="${esc(t('probe_btn_tip'))}">${esc(t('btn_probe'))}</button>
+                    <button type="button" class="mf-btn mf-edit-peer-btn" data-uid="${esc(n.node_uid)}" data-name="${esc(n.display_name)}">${esc(t('btn_discovery'))}</button>
                     <button type="button" class="mf-btn danger mf-del-peer-btn" data-uid="${esc(n.node_uid)}" data-tip="${esc(t('del_peer_btn_tip'))}">${esc(t('btn_delete'))}</button>
                 </td>
             </tr>`;
@@ -231,14 +257,42 @@
             });
         });
 
+        tbody.querySelectorAll('.mf-edit-peer-btn').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const l = linkByPeer[btn.dataset.uid] || {};
+                const panel = document.getElementById('mf-peer-edit-panel');
+                if (!panel) return;
+                document.getElementById('mf-peer-edit-uid').value = btn.dataset.uid;
+                document.getElementById('mf-peer-edit-name').textContent = btn.dataset.name || btn.dataset.uid;
+                document.getElementById('mf-peer-edit-discovery').checked = Boolean(l.allow_discovery);
+                document.getElementById('mf-peer-edit-groups').value = Array.isArray(l.allowed_groups) ? l.allowed_groups.join(', ') : '';
+                panel.style.display = 'block';
+                panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            });
+        });
+
         tbody.querySelectorAll('.mf-del-peer-btn').forEach((btn) => {
             btn.addEventListener('click', async () => {
+                const uid = btn.dataset.uid;
                 try {
-                    const res = await api('/api/v1/peers/' + encodeURIComponent(btn.dataset.uid), 'DELETE');
+                    const res = await api('/api/v1/peers/' + encodeURIComponent(uid), 'DELETE');
                     notifyNginxApply(res, t('peer_deleted'));
                     loadTopology();
                 } catch (e) {
-                    showAlert(e.message, true);
+                    if (e.status === 409 && e.data && e.data.code === 'peer_has_active_resources') {
+                        if (window.confirm(t('confirm_force_delete_peer', { count: e.data.count || 0 }))) {
+                            try {
+                                const res2 = await api('/api/v1/peers/' + encodeURIComponent(uid) + '?force=1', 'DELETE');
+                                notifyNginxApply(res2, t('peer_deleted'));
+                                loadTopology();
+                                loadResources();
+                            } catch (e2) {
+                                showAlert(e2.message, true);
+                            }
+                        }
+                    } else {
+                        showAlert(e.message, true);
+                    }
                 }
             });
         });
@@ -246,19 +300,23 @@
 
     function renderSharePeerOptions(data) {
         const sel = document.getElementById('mf-share-peer');
-        if (!sel) return;
-        const prev = sel.value;
+        const folderSel = document.getElementById('mf-folder-peer');
         const nodes = data.nodes || [];
         const sorted = [...nodes].sort((a, b) => Number(!!a.is_local) - Number(!!b.is_local));
-        sel.innerHTML = sorted.map((n) => {
+        const html = sorted.map((n) => {
             const label = n.is_local
                 ? `${n.display_name} ${t('share_local_suffix')}`
                 : `${n.display_name} (${n.base_url})`;
             return `<option value="${esc(n.node_uid)}">${esc(label)}</option>`;
         }).join('');
-        if (prev && sorted.some((n) => n.node_uid === prev)) {
-            sel.value = prev;
-        }
+        [sel, folderSel].forEach((el) => {
+            if (!el) return;
+            const prev = el.value;
+            el.innerHTML = html;
+            if (prev && sorted.some((n) => n.node_uid === prev)) {
+                el.value = prev;
+            }
+        });
     }
 
     function syncPrincipalInputVisibility() {
@@ -374,14 +432,56 @@
         }
     }
 
-    function renderResources(list) {
-        const tbody = document.getElementById('mf-resources-tbody');
-        if (!tbody) return;
+    function openModal(title, bodyHtml) {
+        const backdrop = document.getElementById('mf-modal-backdrop');
+        if (!backdrop) return;
+        document.getElementById('mf-modal-title').textContent = title;
+        const body = document.getElementById('mf-modal-body');
+        body.innerHTML = bodyHtml;
+        backdrop.style.display = 'flex';
+        return body;
+    }
+
+    function closeModal() {
+        const backdrop = document.getElementById('mf-modal-backdrop');
+        if (backdrop) backdrop.style.display = 'none';
+    }
+
+    function formatFailoverSummary(res) {
+        if (!res) return '';
         const nodeNameByUid = {};
         if (topologyCache && Array.isArray(topologyCache.nodes)) {
             topologyCache.nodes.forEach((n) => { nodeNameByUid[n.node_uid] = n.display_name; });
         }
-        tbody.innerHTML = (list || []).map((r) => {
+        if (res.switched) {
+            return t('failover_switched', {
+                master: nodeNameByUid[res.active_master_uid] || res.active_master_uid || '-',
+                epoch: res.epoch ?? '-',
+            });
+        }
+        if (res.reason === 'no_quorum') {
+            return t('failover_no_quorum', { votes: res.votes ?? 0, needed: res.quorum_needed ?? 0 });
+        }
+        if (res.reason === 'current_master_online') {
+            return t('failover_master_online');
+        }
+        return t('failover_kept', { reason: res.reason || 'unchanged' });
+    }
+
+    function renderResources(list) {
+        const tbody = document.getElementById('mf-resources-tbody');
+        if (!tbody) return;
+        const filterEl = document.getElementById('mf-resources-filter');
+        const q = filterEl ? filterEl.value.trim().toLowerCase() : '';
+        const nodeNameByUid = {};
+        if (topologyCache && Array.isArray(topologyCache.nodes)) {
+            topologyCache.nodes.forEach((n) => { nodeNameByUid[n.node_uid] = n.display_name; });
+        }
+        const filteredList = (list || []).filter((r) => {
+            if (!q) return true;
+            return ((r.file_name || '') + ' ' + (r.local_path || '')).toLowerCase().includes(q);
+        });
+        tbody.innerHTML = filteredList.map((r) => {
             const isOffice = r.onlyoffice_supported !== false;
             const editorHref = url('/editor/' + encodeURIComponent(r.resource_uid));
             const downloadHref = url('/api/v1/resources/' + encodeURIComponent(r.resource_uid) + '/download');
@@ -393,11 +493,28 @@
             const masterLabel = masterName
                 ? `<strong>${esc(masterName)}</strong><br><code title="${esc(r.active_master_uid)}">${esc(r.active_master_uid.slice(0, 8))}…</code>`
                 : `<code title="${esc(r.active_master_uid)}">${esc(r.active_master_uid)}</code>`;
+            const queueByPeer = {};
+            (r.sync_queue || []).forEach((qi) => { queueByPeer[qi.target_node_uid] = qi; });
+            const peerChips = (r.peers || []).map((p) => {
+                const pName = nodeNameByUid[p.node_uid] || (p.node_uid || '').slice(0, 6);
+                const qItem = queueByPeer[p.node_uid];
+                if (qItem && Number(qItem.attempts) > 0) {
+                    return `<span class="mf-sync-chip warn" title="${esc(qItem.last_error || '')}">${esc(pName)} ⚠ ${esc(qItem.attempts)}</span>`;
+                }
+                if (qItem || (Number(p.synced_revision) < Number(r.revision) && r.state === 'syncing')) {
+                    return `<span class="mf-sync-chip pending">${esc(pName)} ⏳ r${esc(p.synced_revision)}</span>`;
+                }
+                const upToDate = Number(p.synced_epoch) >= Number(r.epoch) && Number(p.synced_revision) >= Number(r.revision);
+                return `<span class="mf-sync-chip ${upToDate ? 'ok' : 'pending'}">${esc(pName)} ${upToDate ? '✓' : '…'} r${esc(p.synced_revision)}</span>`;
+            }).join('');
             const sharesHtml = (r.shares || []).map((s) => {
                 const nName = nodeNameByUid[s.target_node_uid] || (s.target_node_uid || '').slice(0, 8);
                 const permLabel = (Number(s.permissions) & 2) ? 'R/W' : 'R';
+                const expTag = Number(s.expires_at || 0) > 0
+                    ? ` · exp ${new Date(Number(s.expires_at) * 1000).toISOString().slice(0, 10)}`
+                    : '';
                 return `<span class="mf-badge mf-share-pill">
-                    <span>${esc(nName)}: ${esc(s.principal_type)}:${esc(s.principal_id)} (${permLabel})</span>
+                    <span>${esc(nName)}: ${esc(s.principal_type)}:${esc(s.principal_id)} (${permLabel}${esc(expTag)})</span>
                     <button type="button" class="mf-del-share-btn" data-uid="${esc(r.resource_uid)}" data-share-id="${esc(s.id)}" title="${esc(t('del_share_title'))}">×</button>
                 </span>`;
             }).join('') || `<span style="opacity:0.65;">${esc(t('no_shares'))}</span>`;
@@ -406,8 +523,14 @@
                 ? `<a class="mf-btn primary" href="${esc(editorHref)}" data-tip="${esc(t('btn_open_oo_tip'))}">${esc(t('btn_open_oo'))}</a>`
                 : `<a class="mf-btn primary" href="${esc(downloadHref)}" data-tip="${esc(t('btn_download_tip'))}">${esc(t('btn_download'))}</a>
                    <a class="mf-btn" href="${esc(filesHref)}" data-tip="${esc(t('btn_open_files_tip'))}">${esc(t('btn_open_files'))}</a>`;
+            const conflictBtn = r.state === 'conflict'
+                ? `<button type="button" class="mf-btn danger mf-conflict-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}">${esc(t('btn_resolve_conflict'))}</button>`
+                : '';
+            const retryBtn = ((r.sync_queue || []).length > 0 || r.state === 'syncing')
+                ? `<button type="button" class="mf-btn mf-retry-sync-btn" data-uid="${esc(r.resource_uid)}">${esc(t('btn_retry_sync'))}</button>`
+                : '';
             return `<tr>
-                <td><strong>${esc(r.file_name)}</strong> ${typeBadge}<br><small>${esc(r.local_path)}</small></td>
+                <td><strong>${esc(r.file_name)}</strong> ${typeBadge}<br><small>${esc(r.local_path)}</small><div class="mf-sync-chips">${peerChips}</div></td>
                 <td>${masterLabel}</td>
                 <td>e${esc(r.epoch)} / r${esc(r.revision)}</td>
                 <td><span class="mf-badge ${esc(r.state)}">${esc(r.state)}</span></td>
@@ -415,7 +538,12 @@
                 <td>
                     <div class="mf-actions">
                         ${primaryAction}
+                        ${conflictBtn}
+                        ${retryBtn}
                         <button type="button" class="mf-btn mf-open-share-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}" data-tip="${esc(t('btn_share_tip'))}">${esc(t('btn_share'))}</button>
+                        <button type="button" class="mf-btn mf-handoff-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}">${esc(t('btn_handoff'))}</button>
+                        <button type="button" class="mf-btn mf-branch-btn" data-uid="${esc(r.resource_uid)}">${esc(t('btn_branch'))}</button>
+                        <button type="button" class="mf-btn mf-audit-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}">${esc(t('btn_audit'))}</button>
                         <button type="button" class="mf-btn mf-failover-btn" data-uid="${esc(r.resource_uid)}" data-tip="${esc(t('btn_failover_tip'))}">${esc(t('btn_failover'))}</button>
                         <button type="button" class="mf-btn danger mf-del-resource-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}" data-tip="${esc(t('btn_delete_tip'))}">${esc(t('btn_delete'))}</button>
                     </div>
@@ -449,11 +577,114 @@
             });
         });
 
+        tbody.querySelectorAll('.mf-retry-sync-btn').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                try {
+                    const res = await api('/api/v1/resources/' + encodeURIComponent(btn.dataset.uid) + '/retry-sync', 'POST', {});
+                    showAlert(t('sync_retried_ok', { sent: (res.stats && res.stats.sent) || 0, failed: (res.stats && res.stats.failed) || 0 }));
+                    loadResources();
+                } catch (e) {
+                    showAlert(e.message, true);
+                }
+            });
+        });
+
+        tbody.querySelectorAll('.mf-branch-btn').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                try {
+                    const res = await api('/api/v1/resources/' + encodeURIComponent(btn.dataset.uid) + '/branch', 'POST', {});
+                    showAlert(t('branch_created_ok', { path: (res.branch && res.branch.local_path) || '' }));
+                    loadResources();
+                } catch (e) {
+                    showAlert(e.message, true);
+                }
+            });
+        });
+
+        tbody.querySelectorAll('.mf-audit-btn').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                try {
+                    const res = await api('/api/v1/resources/' + encodeURIComponent(btn.dataset.uid) + '/audit?limit=100');
+                    const rows = (res.audit || []).map((a) => `<tr>
+                        <td>${esc(new Date((a.created_at || 0) * 1000).toLocaleString())}</td>
+                        <td><code>${esc(a.event_type)}</code></td>
+                        <td>${esc(nodeNameByUid[a.actor_node_uid] || (a.actor_node_uid || '').slice(0, 8))}</td>
+                        <td>${esc(a.actor_user)}</td>
+                        <td><code>${esc(JSON.stringify(a.details || {}))}</code></td>
+                    </tr>`).join('') || `<tr><td colspan="5">${esc(t('audit_empty'))}</td></tr>`;
+                    openModal(t('audit_modal_title', { name: btn.dataset.name }), `<table class="mf-table"><thead><tr><th>Time</th><th>Event</th><th>Node</th><th>User</th><th>Details</th></tr></thead><tbody>${rows}</tbody></table>`);
+                } catch (e) {
+                    showAlert(e.message, true);
+                }
+            });
+        });
+
+        tbody.querySelectorAll('.mf-handoff-btn').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const resObj = (resourcesCache || []).find((x) => x.resource_uid === btn.dataset.uid);
+                const opts = ((resObj && resObj.peers) || []).map((p) => `<option value="${esc(p.node_uid)}">${esc(nodeNameByUid[p.node_uid] || p.node_uid)} (r${esc(p.synced_revision)})</option>`).join('');
+                const bodyEl = openModal(t('handoff_modal_title', { name: btn.dataset.name }), `
+                    <div class="mf-field"><label>${esc(t('handoff_target_label'))}</label><select id="mf-handoff-target">${opts}</select></div>
+                    <div class="mf-actions"><button type="button" id="mf-handoff-confirm" class="mf-btn primary">${esc(t('btn_handoff'))}</button></div>
+                `);
+                const go = bodyEl && bodyEl.querySelector('#mf-handoff-confirm');
+                if (go) {
+                    go.addEventListener('click', async () => {
+                        const targetUid = bodyEl.querySelector('#mf-handoff-target').value;
+                        try {
+                            const out = await api('/api/v1/resources/' + encodeURIComponent(btn.dataset.uid) + '/handoff', 'POST', { target_node_uid: targetUid });
+                            closeModal();
+                            showAlert(formatFailoverSummary(out));
+                            loadResources();
+                        } catch (e) {
+                            showAlert(e.message, true);
+                        }
+                    });
+                }
+            });
+        });
+
+        tbody.querySelectorAll('.mf-conflict-btn').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                const uid = btn.dataset.uid;
+                try {
+                    const info = await api('/api/v1/resources/' + encodeURIComponent(uid) + '/conflict');
+                    const localSize = info.local_file ? info.local_file.size : '-';
+                    const confSize = info.conflict_file ? info.conflict_file.size : '-';
+                    const confDl = url('/api/v1/resources/' + encodeURIComponent(uid) + '/conflict/download');
+                    const locDl = url('/api/v1/resources/' + encodeURIComponent(uid) + '/download');
+                    const bodyEl = openModal(t('conflict_modal_title', { name: btn.dataset.name }), `
+                        <p><strong>${esc(t('conflict_local_label'))}:</strong> ${esc(info.local_file ? info.local_file.path : '-')} (${esc(localSize)} B) <a href="${esc(locDl)}">${esc(t('btn_download'))}</a></p>
+                        <p><strong>${esc(t('conflict_copy_label'))}:</strong> ${esc(info.conflict_path || '-')} (${esc(confSize)} B) ${info.conflict_file ? `<a href="${esc(confDl)}">${esc(t('btn_download'))}</a>` : ''}</p>
+                        <div class="mf-actions" style="margin-top:12px;">
+                            <button type="button" class="mf-btn primary mf-conf-act" data-action="keep_local">${esc(t('conflict_keep_local'))}</button>
+                            ${info.conflict_file ? `<button type="button" class="mf-btn mf-conf-act" data-action="accept_conflict">${esc(t('conflict_accept_copy'))}</button>` : ''}
+                            <button type="button" class="mf-btn mf-conf-act" data-action="dismiss">${esc(t('conflict_dismiss'))}</button>
+                        </div>
+                    `);
+                    bodyEl.querySelectorAll('.mf-conf-act').forEach((ab) => {
+                        ab.addEventListener('click', async () => {
+                            try {
+                                await api('/api/v1/resources/' + encodeURIComponent(uid) + '/conflict/resolve', 'POST', { action: ab.dataset.action });
+                                closeModal();
+                                showAlert(t('conflict_resolved_ok'));
+                                loadResources();
+                            } catch (e) {
+                                showAlert(e.message, true);
+                            }
+                        });
+                    });
+                } catch (e) {
+                    showAlert(e.message, true);
+                }
+            });
+        });
+
         tbody.querySelectorAll('.mf-failover-btn').forEach((btn) => {
             btn.addEventListener('click', async () => {
                 try {
                     const res = await api('/api/v1/resources/' + encodeURIComponent(btn.dataset.uid) + '/failover', 'POST', { force_local: false });
-                    showAlert('Failover: ' + JSON.stringify(res));
+                    showAlert(formatFailoverSummary(res), !res.switched && res.reason === 'no_quorum');
                     loadResources();
                 } catch (e) {
                     showAlert(e.message, true);
@@ -796,6 +1027,10 @@
                 ? selectEl.value.trim()
                 : (inputEl ? inputEl.value.trim() : '');
             const priority = parseInt(document.getElementById('mf-share-priority').value, 10) || 100;
+            const permEl = document.getElementById('mf-share-permissions');
+            const permissions = permEl ? (parseInt(permEl.value, 10) || 3) : 3;
+            const expEl = document.getElementById('mf-share-expires');
+            const expiresAt = (expEl && expEl.value) ? Math.floor(new Date(expEl.value).getTime() / 1000) : 0;
 
             if (!principalId) {
                 showAlert(t('share_principal_required'), true);
@@ -807,9 +1042,11 @@
                     target_node_uid: targetNodeUid,
                     principal_type: principalType,
                     principal_id: principalId,
-                    permissions: 3,
+                    permissions,
                     priority,
+                    expires_at: expiresAt > 0 ? expiresAt : 0,
                 });
+                if (expEl) expEl.value = '';
                 document.getElementById('mf-share-panel').style.display = 'none';
                 showAlert(t('share_sent', { uid: targetNodeUid }));
                 loadResources();
@@ -826,6 +1063,45 @@
         });
     }
 
+    const modalClose = document.getElementById('mf-modal-close');
+    if (modalClose) modalClose.addEventListener('click', closeModal);
+    const modalBg = document.getElementById('mf-modal-backdrop');
+    if (modalBg) modalBg.addEventListener('click', (e) => { if (e.target === modalBg) closeModal(); });
+
+    const resFilterEl = document.getElementById('mf-resources-filter');
+    if (resFilterEl) {
+        resFilterEl.addEventListener('input', () => {
+            if (resourcesCache) renderResources(resourcesCache);
+        });
+    }
+
+    async function loadFolders() {
+        const box = document.getElementById('mf-folders-list');
+        if (!box || !isAdmin) return;
+        try {
+            const res = await api('/api/v1/folders');
+            const folders = res.folders || [];
+            if (!folders.length) {
+                box.innerHTML = `<small class="mf-hint">${esc(t('folders_empty'))}</small>`;
+                return;
+            }
+            box.innerHTML = folders.map((f) => `
+                <div class="mf-badge mf-share-pill" style="margin:3px;">
+                    <span>${esc(f.local_path)} (${esc((f.target_shares || []).length)})</span>
+                    <button type="button" class="mf-del-folder-btn" data-uid="${esc(f.folder_uid)}">×</button>
+                </div>
+            `).join('');
+            box.querySelectorAll('.mf-del-folder-btn').forEach((b) => {
+                b.addEventListener('click', async () => {
+                    await api('/api/v1/folders/' + encodeURIComponent(b.dataset.uid), 'DELETE');
+                    loadFolders();
+                });
+            });
+        } catch (_) {
+            // Ignored
+        }
+    }
+
     if (isAdmin) {
         document.getElementById('mf-save-local-node').addEventListener('click', async () => {
             try {
@@ -837,6 +1113,9 @@
                     ds_jwt_secret: document.getElementById('mf-node-ds-jwt').value,
                     ds_jwt_enabled: document.getElementById('mf-node-ds-jwt-enabled').checked,
                     allow_insecure_tls: document.getElementById('mf-node-allow-insecure-tls').checked,
+                    pull_temp_dir: (document.getElementById('mf-node-temp-dir') || {}).value || '',
+                    proxy_ssl_ca_path: (document.getElementById('mf-node-proxy-ca') || {}).value || '',
+                    audit_retention_days: parseInt((document.getElementById('mf-node-retention') || {}).value || '180', 10) || 180,
                 });
                 notifyNginxApply(res, t('local_node_saved'));
                 loadTopology();
@@ -844,6 +1123,86 @@
                 showAlert(e.message, true);
             }
         });
+
+        const regenBtn = document.getElementById('mf-regen-token-btn');
+        if (regenBtn) {
+            regenBtn.addEventListener('click', async () => {
+                try {
+                    await api('/api/v1/node/token/regenerate', 'POST', { ttl_seconds: 3600 });
+                    showAlert(t('token_regenerated_ok'));
+                    loadTopology();
+                } catch (e) {
+                    showAlert(e.message, true);
+                }
+            });
+        }
+
+        const rotKeyBtn = document.getElementById('mf-rotate-key-btn');
+        if (rotKeyBtn) {
+            rotKeyBtn.addEventListener('click', async () => {
+                if (!window.confirm(t('confirm_rotate_key'))) return;
+                try {
+                    const res = await api('/api/v1/node/key/rotate', 'POST', {});
+                    showAlert(t('key_rotated_ok', { ok: (res.notified || []).length, fail: (res.failed || []).length }));
+                    loadTopology();
+                } catch (e) {
+                    showAlert(e.message, true);
+                }
+            });
+        }
+
+        const peerEditCancel = document.getElementById('mf-peer-edit-cancel');
+        if (peerEditCancel) {
+            peerEditCancel.addEventListener('click', () => {
+                document.getElementById('mf-peer-edit-panel').style.display = 'none';
+            });
+        }
+        const peerEditSave = document.getElementById('mf-peer-edit-save');
+        if (peerEditSave) {
+            peerEditSave.addEventListener('click', async () => {
+                const uid = document.getElementById('mf-peer-edit-uid').value;
+                const allowDiscovery = document.getElementById('mf-peer-edit-discovery').checked;
+                const rawGroups = document.getElementById('mf-peer-edit-groups').value.trim();
+                const groups = rawGroups ? rawGroups.split(',').map((s) => s.trim()).filter(Boolean) : [];
+                try {
+                    await api('/api/v1/peers/' + encodeURIComponent(uid), 'PUT', {
+                        allow_discovery: allowDiscovery,
+                        allowed_groups: groups,
+                    });
+                    document.getElementById('mf-peer-edit-panel').style.display = 'none';
+                    showAlert(t('peer_discovery_saved'));
+                    principalsCache = {};
+                    loadTopology();
+                } catch (e) {
+                    showAlert(e.message, true);
+                }
+            });
+        }
+
+        const folderPubBtn = document.getElementById('mf-folder-publish-btn');
+        if (folderPubBtn) {
+            folderPubBtn.addEventListener('click', async () => {
+                const path = document.getElementById('mf-folder-path').value.trim();
+                const targetUid = document.getElementById('mf-folder-peer').value;
+                const pType = document.getElementById('mf-folder-principal-type').value;
+                const pId = document.getElementById('mf-folder-principal-id').value.trim();
+                if (!path || !targetUid || !pId) {
+                    showAlert(t('folders_required_err'), true);
+                    return;
+                }
+                try {
+                    const res = await api('/api/v1/folders/publish', 'POST', {
+                        path,
+                        target_shares: [{ target_node_uid: targetUid, principal_type: pType, principal_id: pId, permissions: 3 }],
+                    });
+                    showAlert(t('folders_published_ok', { count: res.synced_files || 0 }));
+                    loadFolders();
+                    loadResources();
+                } catch (e) {
+                    showAlert(e.message, true);
+                }
+            });
+        }
 
         document.getElementById('mf-add-peer-btn').addEventListener('click', async () => {
             const groupsRaw = document.getElementById('mf-peer-groups').value.trim();
@@ -963,5 +1322,5 @@
     }
 
     loadLocalFiles();
-    loadTopology().then(() => loadResources());
+    loadTopology().then(() => { loadResources(); loadFolders(); });
 })();

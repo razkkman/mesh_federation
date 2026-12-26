@@ -53,7 +53,8 @@ class OnlyofficeService {
     /**
      * Resolve editor session for a local Nextcloud user (routes to Active Master DS, with automatic failover).
      */
-    public function resolveSessionForUser(string $resourceUid, string $userId, string $displayName, array $groupIds): array {
+    public function resolveSessionForUser(string $resourceUid, string $userId, string $displayName, array $groupIds, string $lang = 'en'): array {
+        $lang = $this->normalizeLang($lang);
         $localNode = $this->topology->getLocalNode();
         $resource = $this->resourceMapper->findByUid($resourceUid);
         if ($resource === null) {
@@ -92,7 +93,7 @@ class OnlyofficeService {
 
         // Case 1: Local node is the active master
         if ($activeMasterUid === $localNode->getNodeUid()) {
-            $session = $this->buildMasterEditorConfig($resource, $userId, $displayName, $localNode->getNodeUid(), $canWrite);
+            $session = $this->buildMasterEditorConfig($resource, $userId, $displayName, $localNode->getNodeUid(), $canWrite, $lang);
             $session['ds_browser_url'] = $localNode->getDsPublicUrl();
             $session['local_proxy_path'] = '/mf-ds-proxy/' . $this->topology->sanitizeSlug($localNode->getNodeUid());
             $session['connection_mode'] = 'local';
@@ -109,6 +110,7 @@ class OnlyofficeService {
                     'viewer_groups' => $groupIds,
                     'viewer_user_id' => $localNode->getNodeUid() . ':' . $userId,
                     'viewer_display_name' => $displayName . ' (' . $localNode->getDisplayName() . ')',
+                    'viewer_lang' => $lang,
                 ], 6);
 
                 if ($resource->getState() === Resource::STATE_READONLY) {
@@ -144,7 +146,7 @@ class OnlyofficeService {
                 // Master unreachable / 5xx -> attempt failover
                 $failoverResult = $this->failover->attemptFailover($resource, $userId, false);
                 if (!empty($failoverResult['switched'])) {
-                    return $this->resolveSessionForUser($resourceUid, $userId, $displayName, $groupIds);
+                    return $this->resolveSessionForUser($resourceUid, $userId, $displayName, $groupIds, $lang);
                 }
 
                 $fresh = $this->resourceMapper->findByUid($resourceUid) ?? $resource;
@@ -155,7 +157,7 @@ class OnlyofficeService {
                 }
 
                 if ($this->hasLocalReplica($fresh)) {
-                    $roSession = $this->buildReadOnlyFallbackConfig($fresh, $userId, $displayName, $localNode);
+                    $roSession = $this->buildReadOnlyFallbackConfig($fresh, $userId, $displayName, $localNode, $lang);
                     $roSession['status'] = 'readonly_fallback';
                     $roSession['readonly_reason'] = (string)($failoverResult['reason'] ?? 'master_unreachable');
                     $roSession['error'] = $e->getMessage();
@@ -189,7 +191,9 @@ class OnlyofficeService {
         string $displayName,
         string $viewerNodeUid,
         bool $canWrite,
+        string $lang = 'en',
     ): array {
+        $lang = $this->normalizeLang($lang);
         $localNode = $this->topology->getLocalNode();
         $baseUrl = rtrim($localNode->getBaseUrl(), '/');
         $downloadToken = $this->crypto->createDownloadToken($resource->getResourceUid(), 7200);
@@ -212,7 +216,7 @@ class OnlyofficeService {
             ],
             'editorConfig' => [
                 'mode' => $canWrite ? 'edit' : 'view',
-                'lang' => 'en',
+                'lang' => $lang,
                 'callbackUrl' => $baseUrl . '/index.php/apps/mesh_federation/onlyoffice/callback/' . $resource->getResourceUid(),
                 'user' => [
                     'id' => $viewerNodeUid . ':' . $userId,
@@ -258,7 +262,9 @@ class OnlyofficeService {
         string $userId,
         string $displayName,
         \OCA\MeshFederation\Db\Node $localNode,
+        string $lang = 'en',
     ): array {
+        $lang = $this->normalizeLang($lang);
         $baseUrl = rtrim($localNode->getBaseUrl(), '/');
         $downloadToken = $this->crypto->createDownloadToken($resource->getResourceUid(), 7200);
         $ext = strtolower(pathinfo($resource->getFileName(), PATHINFO_EXTENSION));
@@ -281,7 +287,7 @@ class OnlyofficeService {
             ],
             'editorConfig' => [
                 'mode' => 'view',
-                'lang' => 'en',
+                'lang' => $lang,
                 'user' => [
                     'id' => $localNode->getNodeUid() . ':' . $userId,
                     'name' => $displayName . ' (' . $localNode->getDisplayName() . ')',
@@ -516,12 +522,21 @@ class OnlyofficeService {
         if ($resource->getOwnerUser() === $userId) {
             return Share::PERM_ALL;
         }
+        $now = time();
         $shares = $this->shareMapper->findForPrincipal($resource->getResourceUid(), $nodeUid, $userId, $groupIds);
         $mask = 0;
         foreach ($shares as $s) {
+            if ($s->isExpired($now)) {
+                continue;
+            }
             $mask |= $s->getPermissions();
         }
         return $mask;
+    }
+
+    private function normalizeLang(string $lang): string {
+        $short = strtolower(substr(trim($lang), 0, 2));
+        return in_array($short, ['en', 'ru'], true) ? $short : 'en';
     }
 
     /**

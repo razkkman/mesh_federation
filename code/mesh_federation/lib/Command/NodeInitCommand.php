@@ -33,7 +33,10 @@ class NodeInitCommand extends Command {
             ->addOption('ds-jwt-secret', null, InputOption::VALUE_OPTIONAL, 'OnlyOffice DocumentServer JWT secret', '')
             ->addOption('ds-jwt-enabled', null, InputOption::VALUE_OPTIONAL, 'Enable or disable OnlyOffice DS JWT (1/0/true/false)', '')
             ->addOption('allow-insecure-tls', null, InputOption::VALUE_OPTIONAL, 'Allow self-signed HTTPS certificates for S2S/DS (1/0/true/false)', '')
-            ->addOption('bootstrap-token', null, InputOption::VALUE_OPTIONAL, 'Optional fixed bootstrap token for automation', '');
+            ->addOption('bootstrap-token', null, InputOption::VALUE_OPTIONAL, 'Optional fixed bootstrap token for automation', '')
+            ->addOption('temp-dir', null, InputOption::VALUE_OPTIONAL, 'Directory for temporary large-file pull transfers', '')
+            ->addOption('proxy-ssl-ca', null, InputOption::VALUE_OPTIONAL, 'Path to internal CA cert for Nginx proxy_ssl_verify', '')
+            ->addOption('audit-retention-days', null, InputOption::VALUE_OPTIONAL, 'Retention days for mf_audit_log pruning', '');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int {
@@ -59,6 +62,18 @@ class NodeInitCommand extends Command {
         }
 
         $node = $this->topology->initLocalNode($name, $baseUrl, $dsPublic, $dsInternal, $jwtSecret, $jwtEnabled, $allowInsecureTls);
+        $tempDir = (string)$input->getOption('temp-dir');
+        if ($tempDir !== '') {
+            $this->topology->setPullTempDir($tempDir);
+        }
+        $proxyCa = (string)$input->getOption('proxy-ssl-ca');
+        if ($proxyCa !== '') {
+            $this->topology->setProxySslCaPath($proxyCa);
+        }
+        $retentionRaw = trim((string)$input->getOption('audit-retention-days'));
+        if ($retentionRaw !== '' && ctype_digit($retentionRaw)) {
+            $this->topology->setAuditRetentionDays((int)$retentionRaw);
+        }
         $token = $this->crypto->getOrCreateBootstrapToken();
 
         $output->writeln(json_encode([
