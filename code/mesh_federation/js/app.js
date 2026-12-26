@@ -67,6 +67,169 @@
         return div.innerHTML;
     }
 
+    const ICONS = {
+        open: '<svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>',
+        download: '<svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+        folder: '<svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
+        share: '<svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>',
+        more: '<svg class="mf-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
+        swap: '<svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>',
+        branch: '<svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>',
+        history: '<svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>',
+        shield: '<svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+        trash: '<svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>',
+        refresh: '<svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>',
+        alert: '<svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
+        pulse: '<svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>',
+        users: '<svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+        copy: '<svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+        check: '<svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
+    };
+
+    async function withBusy(btn, fn) {
+        if (!btn) {
+            return fn();
+        }
+        if (btn.classList.contains('is-busy')) {
+            return;
+        }
+        btn.classList.add('is-busy');
+        const wasDisabled = btn.disabled;
+        btn.disabled = true;
+        try {
+            return await fn();
+        } finally {
+            btn.classList.remove('is-busy');
+            btn.disabled = wasDisabled;
+        }
+    }
+
+    async function copyText(text, btn) {
+        const val = String(text || '');
+        if (!val) return;
+        let ok = false;
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(val);
+                ok = true;
+            }
+        } catch (_) {
+            ok = false;
+        }
+        if (!ok) {
+            const ta = document.createElement('textarea');
+            ta.value = val;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+            document.body.removeChild(ta);
+        }
+        if (ok && btn) {
+            const prevHtml = btn.innerHTML;
+            const prevTip = btn.getAttribute('data-tip') || '';
+            btn.classList.add('mf-copied');
+            btn.setAttribute('data-tip', t('btn_copied'));
+            const span = btn.querySelector('span');
+            if (span) {
+                btn.innerHTML = ICONS.check + `<span>${esc(t('btn_copied'))}</span>`;
+            } else {
+                btn.innerHTML = ICONS.check;
+            }
+            setTimeout(() => {
+                btn.classList.remove('mf-copied');
+                btn.innerHTML = prevHtml;
+                if (prevTip) btn.setAttribute('data-tip', prevTip);
+            }, 1400);
+        }
+    }
+
+    let activeMenuEl = null;
+    let activeMenuBtn = null;
+    let activeConfirmCancel = null;
+
+    function closeActionMenu() {
+        if (activeMenuEl && activeMenuEl.parentNode) {
+            activeMenuEl.parentNode.removeChild(activeMenuEl);
+        }
+        if (activeMenuBtn) {
+            activeMenuBtn.setAttribute('aria-expanded', 'false');
+        }
+        activeMenuEl = null;
+        activeMenuBtn = null;
+    }
+
+    function openActionMenu(anchorBtn, items) {
+        if (activeMenuBtn === anchorBtn) {
+            closeActionMenu();
+            return;
+        }
+        closeActionMenu();
+        const menu = document.createElement('div');
+        menu.className = 'mf-menu-popover';
+        menu.setAttribute('role', 'menu');
+        items.forEach((item) => {
+            if (item.sep) {
+                const sep = document.createElement('div');
+                sep.className = 'mf-menu-sep';
+                menu.appendChild(sep);
+                return;
+            }
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'mf-menu-item' + (item.danger ? ' danger' : '');
+            b.setAttribute('role', 'menuitem');
+            if (item.tip) b.setAttribute('data-tip', item.tip);
+            b.innerHTML = `${item.icon || ''}<span>${esc(item.label)}</span>`;
+            b.addEventListener('click', () => {
+                closeActionMenu();
+                item.onClick();
+            });
+            menu.appendChild(b);
+        });
+        document.body.appendChild(menu);
+        const br = anchorBtn.getBoundingClientRect();
+        const mr = menu.getBoundingClientRect();
+        const pad = 8;
+        let left = br.right - mr.width;
+        if (left < pad) left = Math.min(window.innerWidth - mr.width - pad, br.left);
+        left = Math.max(pad, Math.min(window.innerWidth - mr.width - pad, left));
+        let top = br.bottom + 6;
+        if (top + mr.height > window.innerHeight - pad) {
+            top = Math.max(pad, br.top - mr.height - 6);
+        }
+        menu.style.left = Math.round(left) + 'px';
+        menu.style.top = Math.round(top) + 'px';
+        anchorBtn.setAttribute('aria-expanded', 'true');
+        if (I18N && typeof I18N.hideTip === 'function') {
+            I18N.hideTip();
+        }
+        activeMenuEl = menu;
+        activeMenuBtn = anchorBtn;
+    }
+
+    document.addEventListener('click', (e) => {
+        if (!activeMenuEl) return;
+        if (activeMenuEl.contains(e.target) || (activeMenuBtn && activeMenuBtn.contains(e.target))) {
+            return;
+        }
+        closeActionMenu();
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            closeActionMenu();
+            if (typeof activeConfirmCancel === 'function') {
+                activeConfirmCancel();
+            } else {
+                closeModal();
+            }
+        }
+    });
+    window.addEventListener('scroll', closeActionMenu, true);
+    window.addEventListener('resize', closeActionMenu);
+
     let topologyCache = null;
     let localFilesCache = null;
     let resourcesCache = null;
@@ -223,7 +386,12 @@
             const link = linkByPeer[n.node_uid] || { connection_mode: 'proxy', latency_ms: 0, status: n.status };
             return `<tr>
                 <td><strong>${esc(n.display_name)}</strong></td>
-                <td><code>${esc(n.node_uid)}</code></td>
+                <td>
+                    <span class="mf-uid-cell">
+                        <code class="mf-uid-code" data-tip="${esc(n.node_uid)}">${esc(n.node_uid.slice(0, 8))}…</code>
+                        <button type="button" class="mf-btn mf-copy-inline mf-copy-uid-btn" data-uid="${esc(n.node_uid)}" data-tip="${esc(t('btn_copy_uid_tip'))}" aria-label="${esc(t('btn_copy_uid_tip'))}">${ICONS.copy}</button>
+                    </span>
+                </td>
                 <td>${esc(n.base_url)}</td>
                 <td>
                     <select class="mf-mode-select" data-uid="${esc(n.node_uid)}" data-tip="${esc(t('peer_mode_tip'))}">
@@ -234,9 +402,9 @@
                 <td><span class="mf-badge ${esc(n.status)}">${esc(n.status)} (${esc(link.latency_ms)} ms)</span></td>
                 <td>
                     <div class="mf-actions">
-                        <button type="button" class="mf-btn mf-probe-btn" data-uid="${esc(n.node_uid)}" data-tip="${esc(t('probe_btn_tip'))}">${esc(t('btn_probe'))}</button>
-                        <button type="button" class="mf-btn mf-edit-peer-btn" data-uid="${esc(n.node_uid)}" data-name="${esc(n.display_name)}" data-tip="${esc(t('btn_discovery_tip'))}">${esc(t('btn_discovery'))}</button>
-                        <button type="button" class="mf-btn danger mf-del-peer-btn" data-uid="${esc(n.node_uid)}" data-tip="${esc(t('del_peer_btn_tip'))}">${esc(t('btn_delete'))}</button>
+                        <button type="button" class="mf-btn mf-probe-btn" data-uid="${esc(n.node_uid)}" data-tip="${esc(t('probe_btn_tip'))}">${ICONS.pulse}<span>${esc(t('btn_probe'))}</span></button>
+                        <button type="button" class="mf-btn mf-edit-peer-btn" data-uid="${esc(n.node_uid)}" data-name="${esc(n.display_name)}" data-tip="${esc(t('btn_discovery_tip'))}">${ICONS.users}<span>${esc(t('btn_discovery'))}</span></button>
+                        <button type="button" class="mf-btn danger mf-del-peer-btn" data-uid="${esc(n.node_uid)}" data-tip="${esc(t('del_peer_btn_tip'))}">${ICONS.trash}<span>${esc(t('btn_delete'))}</span></button>
                     </div>
                 </td>
             </tr>`;
@@ -255,8 +423,12 @@
             });
         });
 
+        tbody.querySelectorAll('.mf-copy-uid-btn').forEach((btn) => {
+            btn.addEventListener('click', () => copyText(btn.dataset.uid, btn));
+        });
+
         tbody.querySelectorAll('.mf-probe-btn').forEach((btn) => {
-            btn.addEventListener('click', async () => {
+            btn.addEventListener('click', () => withBusy(btn, async () => {
                 try {
                     const res = await api('/api/v1/peers/' + encodeURIComponent(btn.dataset.uid) + '/probe', 'POST', {});
                     showAlert(res.online ? t('peer_online', { ms: res.latency_ms }) : t('peer_offline', { err: res.error }), !res.online);
@@ -264,7 +436,7 @@
                 } catch (e) {
                     showAlert(e.message, true);
                 }
-            });
+            }));
         });
 
         tbody.querySelectorAll('.mf-edit-peer-btn').forEach((btn) => {
@@ -282,7 +454,7 @@
         });
 
         tbody.querySelectorAll('.mf-del-peer-btn').forEach((btn) => {
-            btn.addEventListener('click', async () => {
+            btn.addEventListener('click', () => withBusy(btn, async () => {
                 const uid = btn.dataset.uid;
                 try {
                     const res = await api('/api/v1/peers/' + encodeURIComponent(uid), 'DELETE');
@@ -290,7 +462,13 @@
                     loadTopology();
                 } catch (e) {
                     if (e.status === 409 && e.data && e.data.code === 'peer_has_active_resources') {
-                        if (window.confirm(t('confirm_force_delete_peer', { count: e.data.count || 0 }))) {
+                        const ok = await confirmModal({
+                            title: t('confirm_title_danger'),
+                            message: t('confirm_force_delete_peer', { count: e.data.count || 0 }),
+                            confirmLabel: t('btn_delete'),
+                            danger: true,
+                        });
+                        if (ok) {
                             try {
                                 const res2 = await api('/api/v1/peers/' + encodeURIComponent(uid) + '?force=1', 'DELETE');
                                 notifyNginxApply(res2, t('peer_deleted'));
@@ -304,7 +482,7 @@
                         showAlert(e.message, true);
                     }
                 }
-            });
+            }));
         });
     }
 
@@ -442,9 +620,11 @@
         }
     }
 
-    function openModal(title, bodyHtml) {
+    function openModal(title, bodyHtml, compact = false) {
         const backdrop = document.getElementById('mf-modal-backdrop');
+        const box = document.getElementById('mf-modal-box');
         if (!backdrop) return;
+        if (box) box.classList.toggle('mf-modal-compact', Boolean(compact));
         document.getElementById('mf-modal-title').textContent = title;
         const body = document.getElementById('mf-modal-body');
         body.innerHTML = bodyHtml;
@@ -452,9 +632,51 @@
         return body;
     }
 
+    function confirmModal({ title, message, confirmLabel, danger = false }) {
+        return new Promise((resolve) => {
+            let settled = false;
+            const closeBtn = document.getElementById('mf-modal-close');
+            const bg = document.getElementById('mf-modal-backdrop');
+            const onBg = (e) => {
+                if (e.target === bg) finish(false);
+            };
+            const onClose = () => finish(false);
+            const finish = (val) => {
+                if (settled) return;
+                settled = true;
+                activeConfirmCancel = null;
+                if (closeBtn) closeBtn.removeEventListener('click', onClose);
+                if (bg) bg.removeEventListener('click', onBg);
+                closeModal();
+                resolve(val);
+            };
+            activeConfirmCancel = () => finish(false);
+            const bodyEl = openModal(
+                title || t('confirm_title_danger'),
+                `<p style="margin:0;">${esc(message)}</p>
+                 <div class="mf-confirm-actions">
+                     <button type="button" id="mf-confirm-cancel" class="mf-btn" data-tip="${esc(t('btn_cancel_tip'))}">${esc(t('share_cancel'))}</button>
+                     <button type="button" id="mf-confirm-ok" class="mf-btn ${danger ? 'danger-solid' : 'primary'}">${esc(confirmLabel || t('confirm_ok'))}</button>
+                 </div>`,
+                true
+            );
+            if (!bodyEl) {
+                activeConfirmCancel = null;
+                resolve(false);
+                return;
+            }
+            bodyEl.querySelector('#mf-confirm-cancel').addEventListener('click', () => finish(false));
+            bodyEl.querySelector('#mf-confirm-ok').addEventListener('click', () => finish(true));
+            if (closeBtn) closeBtn.addEventListener('click', onClose);
+            if (bg) bg.addEventListener('click', onBg);
+        });
+    }
+
     function closeModal() {
         const backdrop = document.getElementById('mf-modal-backdrop');
+        const box = document.getElementById('mf-modal-box');
         if (backdrop) backdrop.style.display = 'none';
+        if (box) box.classList.remove('mf-modal-compact');
     }
 
     function formatFailoverSummary(res) {
@@ -530,14 +752,14 @@
             }).join('') || `<span style="opacity:0.65;">${esc(t('no_shares'))}</span>`;
             const typeBadge = `<span class="mf-badge ${isOffice ? 'type-oo' : 'type-sync'}">${esc(t(isOffice ? 'mode_onlyoffice' : 'mode_file_sync'))}</span>`;
             const primaryAction = isOffice
-                ? `<a class="mf-btn primary" href="${esc(editorHref)}" data-tip="${esc(t('btn_open_oo_tip'))}">${esc(t('btn_open_oo'))}</a>`
-                : `<a class="mf-btn primary" href="${esc(downloadHref)}" data-tip="${esc(t('btn_download_tip'))}">${esc(t('btn_download'))}</a>
-                   <a class="mf-btn" href="${esc(filesHref)}" data-tip="${esc(t('btn_open_files_tip'))}">${esc(t('btn_open_files'))}</a>`;
+                ? `<a class="mf-btn primary" href="${esc(editorHref)}" data-tip="${esc(t('btn_open_oo_tip'))}">${ICONS.open}<span>${esc(t('btn_open_oo'))}</span></a>`
+                : `<a class="mf-btn primary" href="${esc(downloadHref)}" data-tip="${esc(t('btn_download_tip'))}">${ICONS.download}<span>${esc(t('btn_download'))}</span></a>
+                   <a class="mf-btn" href="${esc(filesHref)}" data-tip="${esc(t('btn_open_files_tip'))}">${ICONS.folder}<span>${esc(t('btn_open_files'))}</span></a>`;
             const conflictBtn = r.state === 'conflict'
-                ? `<button type="button" class="mf-btn danger mf-conflict-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}" data-tip="${esc(t('btn_resolve_conflict_tip'))}">${esc(t('btn_resolve_conflict'))}</button>`
+                ? `<button type="button" class="mf-btn danger mf-conflict-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}" data-tip="${esc(t('btn_resolve_conflict_tip'))}">${ICONS.alert}<span>${esc(t('btn_resolve_conflict'))}</span></button>`
                 : '';
             const retryBtn = ((r.sync_queue || []).length > 0 || r.state === 'syncing')
-                ? `<button type="button" class="mf-btn mf-retry-sync-btn" data-uid="${esc(r.resource_uid)}" data-tip="${esc(t('btn_retry_sync_tip'))}">${esc(t('btn_retry_sync'))}</button>`
+                ? `<button type="button" class="mf-btn mf-retry-sync-btn" data-uid="${esc(r.resource_uid)}" data-tip="${esc(t('btn_retry_sync_tip'))}">${ICONS.refresh}<span>${esc(t('btn_retry_sync'))}</span></button>`
                 : '';
             return `<tr>
                 <td>
@@ -554,16 +776,95 @@
                         ${primaryAction}
                         ${conflictBtn}
                         ${retryBtn}
-                        <button type="button" class="mf-btn mf-open-share-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}" data-tip="${esc(t('btn_share_tip'))}">${esc(t('btn_share'))}</button>
-                        <button type="button" class="mf-btn mf-handoff-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}" data-tip="${esc(t('btn_handoff_tip'))}">${esc(t('btn_handoff'))}</button>
-                        <button type="button" class="mf-btn mf-branch-btn" data-uid="${esc(r.resource_uid)}" data-tip="${esc(t('btn_branch_tip'))}">${esc(t('btn_branch'))}</button>
-                        <button type="button" class="mf-btn mf-audit-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}" data-tip="${esc(t('btn_audit_tip'))}">${esc(t('btn_audit'))}</button>
-                        <button type="button" class="mf-btn mf-failover-btn" data-uid="${esc(r.resource_uid)}" data-tip="${esc(t('btn_failover_tip'))}">${esc(t('btn_failover'))}</button>
-                        <button type="button" class="mf-btn danger mf-del-resource-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}" data-tip="${esc(t('btn_delete_tip'))}">${esc(t('btn_delete'))}</button>
+                        <button type="button" class="mf-btn mf-open-share-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}" data-tip="${esc(t('btn_share_tip'))}">${ICONS.share}<span>${esc(t('btn_share'))}</span></button>
+                        <button type="button" class="mf-btn mf-icon-btn mf-more-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}" data-tip="${esc(t('btn_more_tip'))}" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(t('btn_more_tip'))}">${ICONS.more}</button>
                     </div>
                 </td>
             </tr>`;
         }).join('') || `<tr><td colspan="6">${esc(t('no_resources'))}</td></tr>`;
+
+        const openAuditFor = async (uid, name) => {
+            try {
+                const res = await api('/api/v1/resources/' + encodeURIComponent(uid) + '/audit?limit=100');
+                const rows = (res.audit || []).map((a) => `<tr>
+                    <td>${esc(new Date((a.created_at || 0) * 1000).toLocaleString())}</td>
+                    <td><code>${esc(a.event_type)}</code></td>
+                    <td>${esc(nodeNameByUid[a.actor_node_uid] || (a.actor_node_uid || '').slice(0, 8))}</td>
+                    <td>${esc(a.actor_user)}</td>
+                    <td><code>${esc(JSON.stringify(a.details || {}))}</code></td>
+                </tr>`).join('') || `<tr><td colspan="5">${esc(t('audit_empty'))}</td></tr>`;
+                openModal(t('audit_modal_title', { name }), `<div class="mf-table-wrap"><table class="mf-table mf-table-audit"><thead><tr><th>${esc(t('audit_col_time'))}</th><th>${esc(t('audit_col_event'))}</th><th>${esc(t('audit_col_node'))}</th><th>${esc(t('audit_col_user'))}</th><th>${esc(t('audit_col_details'))}</th></tr></thead><tbody>${rows}</tbody></table></div>`);
+            } catch (e) {
+                showAlert(e.message, true);
+            }
+        };
+
+        const openHandoffFor = (uid, name) => {
+            const resObj = (resourcesCache || []).find((x) => x.resource_uid === uid);
+            const peers = ((resObj && resObj.peers) || []).filter((p) => p.node_uid !== (resObj && resObj.active_master_uid));
+            if (!peers.length) {
+                openModal(t('handoff_modal_title', { name }), `<p class="mf-hint">${esc(t('handoff_no_peers'))}</p>`, true);
+                return;
+            }
+            const opts = peers.map((p) => `<option value="${esc(p.node_uid)}">${esc(nodeNameByUid[p.node_uid] || p.node_uid)} (r${esc(p.synced_revision)})</option>`).join('');
+            const bodyEl = openModal(t('handoff_modal_title', { name }), `
+                <div class="mf-field"><label>${esc(t('handoff_target_label'))}</label><select id="mf-handoff-target">${opts}</select></div>
+                <div class="mf-confirm-actions">
+                    <button type="button" id="mf-handoff-confirm" class="mf-btn primary" data-tip="${esc(t('btn_handoff_confirm_tip'))}">${ICONS.swap}<span>${esc(t('btn_handoff'))}</span></button>
+                </div>
+            `, true);
+            const go = bodyEl && bodyEl.querySelector('#mf-handoff-confirm');
+            if (go) {
+                go.addEventListener('click', () => withBusy(go, async () => {
+                    const targetUid = bodyEl.querySelector('#mf-handoff-target').value;
+                    try {
+                        const out = await api('/api/v1/resources/' + encodeURIComponent(uid) + '/handoff', 'POST', { target_node_uid: targetUid });
+                        closeModal();
+                        showAlert(formatFailoverSummary(out));
+                        loadResources();
+                    } catch (e) {
+                        showAlert(e.message, true);
+                    }
+                }));
+            }
+        };
+
+        const runBranchFor = async (uid) => {
+            try {
+                const res = await api('/api/v1/resources/' + encodeURIComponent(uid) + '/branch', 'POST', {});
+                showAlert(t('branch_created_ok', { path: (res.branch && res.branch.local_path) || '' }));
+                loadResources();
+            } catch (e) {
+                showAlert(e.message, true);
+            }
+        };
+
+        const runFailoverFor = async (uid) => {
+            try {
+                const res = await api('/api/v1/resources/' + encodeURIComponent(uid) + '/failover', 'POST', { force_local: false });
+                showAlert(formatFailoverSummary(res), !res.switched && res.reason === 'no_quorum');
+                loadResources();
+            } catch (e) {
+                showAlert(e.message, true);
+            }
+        };
+
+        const confirmDeleteFor = async (uid, name) => {
+            const ok = await confirmModal({
+                title: t('confirm_title_danger'),
+                message: t('confirm_delete_resource', { name: name || uid }),
+                confirmLabel: t('btn_delete'),
+                danger: true,
+            });
+            if (!ok) return;
+            try {
+                await api('/api/v1/resources/' + encodeURIComponent(uid), 'DELETE');
+                showAlert(t('resource_deleted', { name: name || uid }));
+                loadResources();
+            } catch (e) {
+                showAlert(e.message, true);
+            }
+        };
 
         tbody.querySelectorAll('.mf-del-share-btn').forEach((btn) => {
             btn.addEventListener('click', async () => {
@@ -592,7 +893,7 @@
         });
 
         tbody.querySelectorAll('.mf-retry-sync-btn').forEach((btn) => {
-            btn.addEventListener('click', async () => {
+            btn.addEventListener('click', () => withBusy(btn, async () => {
                 try {
                     const res = await api('/api/v1/resources/' + encodeURIComponent(btn.dataset.uid) + '/retry-sync', 'POST', {});
                     showAlert(t('sync_retried_ok', { sent: (res.stats && res.stats.sent) || 0, failed: (res.stats && res.stats.failed) || 0 }));
@@ -600,71 +901,27 @@
                 } catch (e) {
                     showAlert(e.message, true);
                 }
-            });
+            }));
         });
 
-        tbody.querySelectorAll('.mf-branch-btn').forEach((btn) => {
-            btn.addEventListener('click', async () => {
-                try {
-                    const res = await api('/api/v1/resources/' + encodeURIComponent(btn.dataset.uid) + '/branch', 'POST', {});
-                    showAlert(t('branch_created_ok', { path: (res.branch && res.branch.local_path) || '' }));
-                    loadResources();
-                } catch (e) {
-                    showAlert(e.message, true);
-                }
-            });
-        });
-
-        tbody.querySelectorAll('.mf-audit-btn').forEach((btn) => {
-            btn.addEventListener('click', async () => {
-                try {
-                    const res = await api('/api/v1/resources/' + encodeURIComponent(btn.dataset.uid) + '/audit?limit=100');
-                    const rows = (res.audit || []).map((a) => `<tr>
-                        <td>${esc(new Date((a.created_at || 0) * 1000).toLocaleString())}</td>
-                        <td><code>${esc(a.event_type)}</code></td>
-                        <td>${esc(nodeNameByUid[a.actor_node_uid] || (a.actor_node_uid || '').slice(0, 8))}</td>
-                        <td>${esc(a.actor_user)}</td>
-                        <td><code>${esc(JSON.stringify(a.details || {}))}</code></td>
-                    </tr>`).join('') || `<tr><td colspan="5">${esc(t('audit_empty'))}</td></tr>`;
-                    openModal(t('audit_modal_title', { name: btn.dataset.name }), `<div class="mf-table-wrap"><table class="mf-table mf-table-audit"><thead><tr><th>${esc(t('audit_col_time'))}</th><th>${esc(t('audit_col_event'))}</th><th>${esc(t('audit_col_node'))}</th><th>${esc(t('audit_col_user'))}</th><th>${esc(t('audit_col_details'))}</th></tr></thead><tbody>${rows}</tbody></table></div>`);
-                } catch (e) {
-                    showAlert(e.message, true);
-                }
-            });
-        });
-
-        tbody.querySelectorAll('.mf-handoff-btn').forEach((btn) => {
-            btn.addEventListener('click', () => {
-                const resObj = (resourcesCache || []).find((x) => x.resource_uid === btn.dataset.uid);
-                const peers = ((resObj && resObj.peers) || []).filter((p) => p.node_uid !== (resObj && resObj.active_master_uid));
-                if (!peers.length) {
-                    openModal(t('handoff_modal_title', { name: btn.dataset.name }), `<p class="mf-hint">${esc(t('handoff_no_peers'))}</p>`);
-                    return;
-                }
-                const opts = peers.map((p) => `<option value="${esc(p.node_uid)}">${esc(nodeNameByUid[p.node_uid] || p.node_uid)} (r${esc(p.synced_revision)})</option>`).join('');
-                const bodyEl = openModal(t('handoff_modal_title', { name: btn.dataset.name }), `
-                    <div class="mf-field"><label>${esc(t('handoff_target_label'))}</label><select id="mf-handoff-target">${opts}</select></div>
-                    <div class="mf-actions mf-card-actions"><button type="button" id="mf-handoff-confirm" class="mf-btn primary" data-tip="${esc(t('btn_handoff_confirm_tip'))}">${esc(t('btn_handoff'))}</button></div>
-                `);
-                const go = bodyEl && bodyEl.querySelector('#mf-handoff-confirm');
-                if (go) {
-                    go.addEventListener('click', async () => {
-                        const targetUid = bodyEl.querySelector('#mf-handoff-target').value;
-                        try {
-                            const out = await api('/api/v1/resources/' + encodeURIComponent(btn.dataset.uid) + '/handoff', 'POST', { target_node_uid: targetUid });
-                            closeModal();
-                            showAlert(formatFailoverSummary(out));
-                            loadResources();
-                        } catch (e) {
-                            showAlert(e.message, true);
-                        }
-                    });
-                }
+        tbody.querySelectorAll('.mf-more-btn').forEach((btn) => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const uid = btn.dataset.uid;
+                const name = btn.dataset.name || uid;
+                openActionMenu(btn, [
+                    { icon: ICONS.swap, label: t('btn_handoff'), tip: t('btn_handoff_tip'), onClick: () => openHandoffFor(uid, name) },
+                    { icon: ICONS.branch, label: t('btn_branch'), tip: t('btn_branch_tip'), onClick: () => runBranchFor(uid) },
+                    { icon: ICONS.history, label: t('btn_audit'), tip: t('btn_audit_tip'), onClick: () => openAuditFor(uid, name) },
+                    { icon: ICONS.shield, label: t('btn_failover'), tip: t('btn_failover_tip'), onClick: () => runFailoverFor(uid) },
+                    { sep: true },
+                    { icon: ICONS.trash, label: t('btn_delete'), tip: t('btn_delete_tip'), danger: true, onClick: () => confirmDeleteFor(uid, name) },
+                ]);
             });
         });
 
         tbody.querySelectorAll('.mf-conflict-btn').forEach((btn) => {
-            btn.addEventListener('click', async () => {
+            btn.addEventListener('click', () => withBusy(btn, async () => {
                 const uid = btn.dataset.uid;
                 try {
                     const info = await api('/api/v1/resources/' + encodeURIComponent(uid) + '/conflict');
@@ -675,14 +932,14 @@
                     const bodyEl = openModal(t('conflict_modal_title', { name: btn.dataset.name }), `
                         <p><strong>${esc(t('conflict_local_label'))}:</strong> ${esc(info.local_file ? info.local_file.path : '-')} (${esc(localSize)} B) <a href="${esc(locDl)}">${esc(t('btn_download'))}</a></p>
                         <p><strong>${esc(t('conflict_copy_label'))}:</strong> ${esc(info.conflict_path || '-')} (${esc(confSize)} B) ${info.conflict_file ? `<a href="${esc(confDl)}">${esc(t('btn_download'))}</a>` : ''}</p>
-                        <div class="mf-actions" style="margin-top:12px;">
+                        <div class="mf-actions" style="margin-top:14px;">
                             <button type="button" class="mf-btn primary mf-conf-act" data-action="keep_local" data-tip="${esc(t('conflict_keep_local_tip'))}">${esc(t('conflict_keep_local'))}</button>
                             ${info.conflict_file ? `<button type="button" class="mf-btn mf-conf-act" data-action="accept_conflict" data-tip="${esc(t('conflict_accept_copy_tip'))}">${esc(t('conflict_accept_copy'))}</button>` : ''}
                             <button type="button" class="mf-btn mf-conf-act" data-action="dismiss" data-tip="${esc(t('conflict_dismiss_tip'))}">${esc(t('conflict_dismiss'))}</button>
                         </div>
                     `);
                     bodyEl.querySelectorAll('.mf-conf-act').forEach((ab) => {
-                        ab.addEventListener('click', async () => {
+                        ab.addEventListener('click', () => withBusy(ab, async () => {
                             try {
                                 await api('/api/v1/resources/' + encodeURIComponent(uid) + '/conflict/resolve', 'POST', { action: ab.dataset.action });
                                 closeModal();
@@ -691,40 +948,12 @@
                             } catch (e) {
                                 showAlert(e.message, true);
                             }
-                        });
+                        }));
                     });
                 } catch (e) {
                     showAlert(e.message, true);
                 }
-            });
-        });
-
-        tbody.querySelectorAll('.mf-failover-btn').forEach((btn) => {
-            btn.addEventListener('click', async () => {
-                try {
-                    const res = await api('/api/v1/resources/' + encodeURIComponent(btn.dataset.uid) + '/failover', 'POST', { force_local: false });
-                    showAlert(formatFailoverSummary(res), !res.switched && res.reason === 'no_quorum');
-                    loadResources();
-                } catch (e) {
-                    showAlert(e.message, true);
-                }
-            });
-        });
-
-        tbody.querySelectorAll('.mf-del-resource-btn').forEach((btn) => {
-            btn.addEventListener('click', async () => {
-                const name = btn.dataset.name || btn.dataset.uid;
-                if (!window.confirm(t('confirm_delete_resource', { name }))) {
-                    return;
-                }
-                try {
-                    await api('/api/v1/resources/' + encodeURIComponent(btn.dataset.uid), 'DELETE');
-                    showAlert(t('resource_deleted', { name }));
-                    loadResources();
-                } catch (e) {
-                    showAlert(e.message, true);
-                }
-            });
+            }));
         });
     }
 
@@ -986,7 +1215,7 @@
     // Event bindings
     const publishBtn = document.getElementById('mf-publish-btn');
     if (publishBtn) {
-        publishBtn.addEventListener('click', async () => {
+        publishBtn.addEventListener('click', () => withBusy(publishBtn, async () => {
             const fileId = parseInt(document.getElementById('mf-local-file-select').value, 10);
             const failoverMode = document.getElementById('mf-failover-mode').value;
             if (!fileId) {
@@ -1004,7 +1233,7 @@
             } catch (e) {
                 showAlert(e.message, true);
             }
-        });
+        }));
     }
 
     const sharePeerSel = document.getElementById('mf-share-peer');
@@ -1042,7 +1271,7 @@
 
     const shareSubmit = document.getElementById('mf-share-submit');
     if (shareSubmit) {
-        shareSubmit.addEventListener('click', async () => {
+        shareSubmit.addEventListener('click', () => withBusy(shareSubmit, async () => {
             const resourceUid = document.getElementById('mf-share-resource-uid').value;
             const targetNodeUid = document.getElementById('mf-share-peer').value;
             const principalType = document.getElementById('mf-share-principal-type').value;
@@ -1078,7 +1307,7 @@
             } catch (e) {
                 showAlert(e.message, true);
             }
-        });
+        }));
     }
 
     const shareCancel = document.getElementById('mf-share-cancel');
@@ -1140,7 +1369,8 @@
     }
 
     if (isAdmin) {
-        document.getElementById('mf-save-local-node').addEventListener('click', async () => {
+        const saveLocalBtn = document.getElementById('mf-save-local-node');
+        saveLocalBtn.addEventListener('click', () => withBusy(saveLocalBtn, async () => {
             try {
                 const res = await api('/api/v1/node/init', 'POST', {
                     display_name: document.getElementById('mf-node-name').value,
@@ -1159,11 +1389,25 @@
             } catch (e) {
                 showAlert(e.message, true);
             }
-        });
+        }));
+
+        const copyTokenBtn = document.getElementById('mf-copy-token-btn');
+        if (copyTokenBtn) {
+            copyTokenBtn.addEventListener('click', () => {
+                copyText(document.getElementById('mf-local-bootstrap-token').value, copyTokenBtn);
+            });
+        }
+
+        const copyNginxBtn = document.getElementById('mf-copy-nginx');
+        if (copyNginxBtn) {
+            copyNginxBtn.addEventListener('click', () => {
+                copyText(document.getElementById('mf-nginx-pre').textContent, copyNginxBtn);
+            });
+        }
 
         const regenBtn = document.getElementById('mf-regen-token-btn');
         if (regenBtn) {
-            regenBtn.addEventListener('click', async () => {
+            regenBtn.addEventListener('click', () => withBusy(regenBtn, async () => {
                 try {
                     await api('/api/v1/node/token/regenerate', 'POST', { ttl_seconds: 3600 });
                     showAlert(t('token_regenerated_ok'));
@@ -1171,20 +1415,28 @@
                 } catch (e) {
                     showAlert(e.message, true);
                 }
-            });
+            }));
         }
 
         const rotKeyBtn = document.getElementById('mf-rotate-key-btn');
         if (rotKeyBtn) {
             rotKeyBtn.addEventListener('click', async () => {
-                if (!window.confirm(t('confirm_rotate_key'))) return;
-                try {
-                    const res = await api('/api/v1/node/key/rotate', 'POST', {});
-                    showAlert(t('key_rotated_ok', { ok: (res.notified || []).length, fail: (res.failed || []).length }));
-                    loadTopology();
-                } catch (e) {
-                    showAlert(e.message, true);
-                }
+                const ok = await confirmModal({
+                    title: t('btn_rotate_key'),
+                    message: t('confirm_rotate_key'),
+                    confirmLabel: t('btn_rotate_key'),
+                    danger: false,
+                });
+                if (!ok) return;
+                withBusy(rotKeyBtn, async () => {
+                    try {
+                        const res = await api('/api/v1/node/key/rotate', 'POST', {});
+                        showAlert(t('key_rotated_ok', { ok: (res.notified || []).length, fail: (res.failed || []).length }));
+                        loadTopology();
+                    } catch (e) {
+                        showAlert(e.message, true);
+                    }
+                });
             });
         }
 
@@ -1218,7 +1470,7 @@
 
         const folderPubBtn = document.getElementById('mf-folder-publish-btn');
         if (folderPubBtn) {
-            folderPubBtn.addEventListener('click', async () => {
+            folderPubBtn.addEventListener('click', () => withBusy(folderPubBtn, async () => {
                 const path = document.getElementById('mf-folder-path').value.trim();
                 const targetUid = document.getElementById('mf-folder-peer').value;
                 const pType = document.getElementById('mf-folder-principal-type').value;
@@ -1238,10 +1490,11 @@
                 } catch (e) {
                     showAlert(e.message, true);
                 }
-            });
+            }));
         }
 
-        document.getElementById('mf-add-peer-btn').addEventListener('click', async () => {
+        const addPeerBtn = document.getElementById('mf-add-peer-btn');
+        addPeerBtn.addEventListener('click', () => withBusy(addPeerBtn, async () => {
             const groupsRaw = document.getElementById('mf-peer-groups').value.trim();
             const groups = groupsRaw ? groupsRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
             try {
@@ -1257,9 +1510,10 @@
             } catch (e) {
                 showAlert(e.message, true);
             }
-        });
+        }));
 
-        document.getElementById('mf-refresh-nginx').addEventListener('click', loadNginxSnippet);
+        const refreshNginxBtn = document.getElementById('mf-refresh-nginx');
+        refreshNginxBtn.addEventListener('click', () => withBusy(refreshNginxBtn, loadNginxSnippet));
 
         document.getElementById('mf-apply-nginx').addEventListener('click', async () => {
             if (nginxStatusCache && !nginxStatusCache.helper_installed && nginxStatusCache.can_elevate) {
