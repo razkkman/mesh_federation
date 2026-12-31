@@ -22,6 +22,7 @@ use OCA\MeshFederation\Service\FailoverService;
 use OCA\MeshFederation\Service\OnlyofficeService;
 use OCA\MeshFederation\Service\ReplicationService;
 use OCA\MeshFederation\Service\S2sClient;
+use OCA\MeshFederation\Service\S2sDebugService;
 use OCA\MeshFederation\Service\StorageService;
 use OCA\MeshFederation\Service\TopologyService;
 use OCP\AppFramework\Controller;
@@ -35,8 +36,12 @@ use OCP\AppFramework\Http\StreamResponse;
 use OCP\IGroupManager;
 use OCP\IRequest;
 use OCP\IUserManager;
+use Psr\Log\LoggerInterface;
 
 class S2sController extends Controller {
+    /** @var array{http_status: int, reason: string, detail: string, skew_sec: ?int}|null */
+    private ?array $lastAuthError = null;
+
     public function __construct(
         IRequest $request,
         private CryptoService $crypto,
@@ -52,6 +57,8 @@ class S2sController extends Controller {
         private IUserManager $userManager,
         private IGroupManager $groupManager,
         private ?S2sClient $s2sClient = null,
+        private ?S2sDebugService $debug = null,
+        private ?LoggerInterface $logger = null,
     ) {
         parent::__construct(Application::APP_ID, $request);
     }
@@ -68,18 +75,21 @@ class S2sController extends Controller {
 
         $remoteIp = (string)$this->request->getRemoteAddress();
         if ($this->crypto->isHandshakeRateLimited($remoteIp)) {
-            return new DataResponse(['error' => 'Too many failed handshake attempts'], 429);
+            $this->recordHandshakeError('handshake_rate_limited', 'too many failed handshake attempts', 429, $remoteIp, $payload);
+            return new DataResponse(['error' => 'Too many failed handshake attempts', 'reason' => 'handshake_rate_limited', 'server_time' => time()], 429);
         }
 
         $expectedToken = $this->crypto->getOrCreateBootstrapToken();
         $providedToken = (string)($payload['bootstrap_token'] ?? '');
         if ($this->crypto->isBootstrapTokenExpired()) {
             $this->crypto->checkAndRecordHandshakeFailure($remoteIp);
-            return new DataResponse(['error' => 'Bootstrap token has expired'], Http::STATUS_FORBIDDEN);
+            $this->recordHandshakeError('handshake_token_expired', 'bootstrap token has expired', Http::STATUS_FORBIDDEN, $remoteIp, $payload);
+            return new DataResponse(['error' => 'Bootstrap token has expired', 'reason' => 'handshake_token_expired', 'server_time' => time()], Http::STATUS_FORBIDDEN);
         }
         if ($expectedToken === '' || !hash_equals($expectedToken, $providedToken)) {
             $this->crypto->checkAndRecordHandshakeFailure($remoteIp);
-            return new DataResponse(['error' => 'Invalid bootstrap token'], Http::STATUS_FORBIDDEN);
+            $this->recordHandshakeError('handshake_invalid_token', 'bootstrap token mismatch', Http::STATUS_FORBIDDEN, $remoteIp, $payload);
+            return new DataResponse(['error' => 'Invalid bootstrap token', 'reason' => 'handshake_invalid_token', 'server_time' => time()], Http::STATUS_FORBIDDEN);
         }
 
         if (empty($payload['node_uid']) || empty($payload['public_key']) || empty($payload['base_url'])) {
@@ -117,7 +127,7 @@ class S2sController extends Controller {
         $raw = file_get_contents('php://input') ?: '{}';
         $sender = $this->verifySignedCaller($raw);
         if ($sender === null) {
-            return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
+            return $this->authErrorResponse();
         }
         $payload = json_decode($raw, true);
         $newPub = is_array($payload) ? trim((string)($payload['new_public_key'] ?? '')) : '';
@@ -138,7 +148,7 @@ class S2sController extends Controller {
         $raw = file_get_contents('php://input') ?: '{}';
         $sender = $this->verifySignedCaller($raw);
         if ($sender === null) {
-            return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
+            return $this->authErrorResponse();
         }
         if ($this->linkMapper->findByPeerUid($sender->getNodeUid()) === null) {
             return new DataResponse(['error' => 'Sender is not a linked peer'], Http::STATUS_FORBIDDEN);
@@ -192,14 +202,16 @@ class S2sController extends Controller {
     public function health(): DataResponse {
         $sender = $this->verifySignedCaller('');
         if ($sender === null) {
-            return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
+            return $this->authErrorResponse();
         }
         $local = $this->topology->getLocalNode();
+        $now = time();
         return new DataResponse([
             'status' => 'ok',
             'node_uid' => $local->getNodeUid(),
             'display_name' => $local->getDisplayName(),
-            'time' => time(),
+            'time' => $now,
+            'server_time' => $now,
         ]);
     }
 
@@ -210,7 +222,7 @@ class S2sController extends Controller {
         $raw = file_get_contents('php://input') ?: '{}';
         $sender = $this->verifySignedCaller($raw);
         if ($sender === null) {
-            return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
+            return $this->authErrorResponse();
         }
 
         $payload = json_decode($raw, true) ?: [];
@@ -258,7 +270,7 @@ class S2sController extends Controller {
         $raw = file_get_contents('php://input') ?: '{}';
         $sender = $this->verifySignedCaller($raw);
         if ($sender === null) {
-            return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
+            return $this->authErrorResponse();
         }
         if ($this->resourceMapper->findByUid($resourceUid) !== null && !$this->isResourceParticipant($resourceUid, $sender->getNodeUid())) {
             return new DataResponse(['error' => 'Sender is not a participant of this resource'], Http::STATUS_FORBIDDEN);
@@ -278,7 +290,7 @@ class S2sController extends Controller {
         $raw = file_get_contents('php://input') ?: '{}';
         $sender = $this->verifySignedCaller($raw);
         if ($sender === null) {
-            return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
+            return $this->authErrorResponse();
         }
         if ($this->linkMapper->findByPeerUid($sender->getNodeUid()) === null) {
             return new DataResponse(['error' => 'Sender is not a linked peer'], Http::STATUS_FORBIDDEN);
@@ -308,7 +320,7 @@ class S2sController extends Controller {
         $raw = file_get_contents('php://input') ?: '{}';
         $sender = $this->verifySignedCaller($raw);
         if ($sender === null) {
-            return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
+            return $this->authErrorResponse();
         }
         if ($this->resourceMapper->findByUid($resourceUid) !== null && !$this->isResourceParticipant($resourceUid, $sender->getNodeUid())) {
             return new DataResponse(['error' => 'Sender is not a participant of this resource'], Http::STATUS_FORBIDDEN);
@@ -338,7 +350,7 @@ class S2sController extends Controller {
         $raw = file_get_contents('php://input') ?: '{}';
         $sender = $this->verifySignedCaller($raw);
         if ($sender === null) {
-            return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
+            return $this->authErrorResponse();
         }
         if ($this->resourceMapper->findByUid($resourceUid) !== null && !$this->isResourceParticipant($resourceUid, $sender->getNodeUid())) {
             return new DataResponse(['error' => 'Sender is not a participant of this resource'], Http::STATUS_FORBIDDEN);
@@ -357,7 +369,7 @@ class S2sController extends Controller {
         $raw = file_get_contents('php://input') ?: '{}';
         $sender = $this->verifySignedCaller($raw);
         if ($sender === null) {
-            return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
+            return $this->authErrorResponse();
         }
         if ($this->resourceMapper->findByUid($resourceUid) !== null && !$this->isResourceParticipant($resourceUid, $sender->getNodeUid())) {
             return new DataResponse(['error' => 'Sender is not a participant of this resource'], Http::STATUS_FORBIDDEN);
@@ -382,7 +394,7 @@ class S2sController extends Controller {
         $raw = file_get_contents('php://input') ?: '{}';
         $sender = $this->verifySignedCaller($raw);
         if ($sender === null) {
-            return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
+            return $this->authErrorResponse();
         }
         if ($this->resourceMapper->findByUid($resourceUid) !== null && !$this->isResourceParticipant($resourceUid, $sender->getNodeUid())) {
             return new DataResponse(['error' => 'Sender is not a participant of this resource'], Http::STATUS_FORBIDDEN);
@@ -402,7 +414,7 @@ class S2sController extends Controller {
     public function pullReplication(string $resourceUid): StreamResponse|DataDownloadResponse|DataResponse {
         $sender = $this->verifySignedCaller('');
         if ($sender === null) {
-            return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
+            return $this->authErrorResponse();
         }
         $resource = $this->resourceMapper->findByUid($resourceUid);
         if ($resource === null) {
@@ -439,7 +451,7 @@ class S2sController extends Controller {
         $raw = file_get_contents('php://input') ?: '{}';
         $sender = $this->verifySignedCaller($raw);
         if ($sender === null) {
-            return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
+            return $this->authErrorResponse();
         }
         if ($this->resourceMapper->findByUid($resourceUid) !== null && !$this->isResourceParticipant($resourceUid, $sender->getNodeUid())) {
             return new DataResponse(['error' => 'Sender is not a participant of this resource'], Http::STATUS_FORBIDDEN);
@@ -455,7 +467,7 @@ class S2sController extends Controller {
         $raw = file_get_contents('php://input') ?: '{}';
         $sender = $this->verifySignedCaller($raw);
         if ($sender === null) {
-            return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
+            return $this->authErrorResponse();
         }
         if ($this->resourceMapper->findByUid($resourceUid) !== null && !$this->isResourceParticipant($resourceUid, $sender->getNodeUid())) {
             return new DataResponse(['error' => 'Sender is not a participant of this resource'], Http::STATUS_FORBIDDEN);
@@ -482,7 +494,7 @@ class S2sController extends Controller {
     public function discoverPrincipals(): DataResponse {
         $sender = $this->verifySignedCaller('');
         if ($sender === null) {
-            return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
+            return $this->authErrorResponse();
         }
 
         $link = $this->linkMapper->findByPeerUid($sender->getNodeUid());
@@ -550,24 +562,102 @@ class S2sController extends Controller {
         return in_array($scheme, ['http', 'https'], true) && $host !== '';
     }
 
+    private function recordHandshakeError(string $reason, string $detail, int $status, string $remoteIp, array $payload): void {
+        $this->debug?->record([
+            'dir' => 'IN',
+            'peer_uid' => (string)($payload['node_uid'] ?? ''),
+            'peer_name' => (string)($payload['display_name'] ?? ''),
+            'method' => 'POST',
+            'path' => '/s2s/v1/handshake',
+            'http_status' => $status,
+            'reason' => $reason,
+            'detail' => $detail,
+            'remote_ip' => $remoteIp,
+        ]);
+    }
+
+    private function authErrorResponse(): DataResponse {
+        $err = $this->lastAuthError ?? [
+            'http_status' => Http::STATUS_FORBIDDEN,
+            'reason' => 'invalid_signature',
+            'detail' => 'S2S signature verification failed',
+            'skew_sec' => null,
+        ];
+        $message = $err['reason'] === 'nonce_db_error'
+            ? 'S2S nonce storage temporarily unavailable'
+            : 'Invalid S2S signature';
+        return new DataResponse([
+            'error' => $message,
+            'reason' => $err['reason'],
+            'detail' => $err['detail'],
+            'skew_sec' => $err['skew_sec'],
+            'server_time' => time(),
+        ], $err['http_status']);
+    }
+
     private function verifySignedCaller(string $body): ?Node {
-        $nodeUid = (string)$this->request->getHeader('X-MF-Node-Id');
-        $timestamp = (string)$this->request->getHeader('X-MF-Timestamp');
-        $nonce = (string)$this->request->getHeader('X-MF-Nonce');
-        $signature = (string)$this->request->getHeader('X-MF-Signature');
-
-        if ($nodeUid === '') {
-            return null;
-        }
-        $node = $this->nodeMapper->findByUid($nodeUid);
-        if ($node === null || $node->getIsLocal()) {
-            return null;
-        }
-
+        $this->lastAuthError = null;
+        $nodeUid = trim((string)$this->request->getHeader('X-MF-Node-Id'));
+        $timestamp = trim((string)$this->request->getHeader('X-MF-Timestamp'));
+        $nonce = trim((string)$this->request->getHeader('X-MF-Nonce'));
+        $signature = trim((string)$this->request->getHeader('X-MF-Signature'));
         $requestUri = parse_url($this->request->getRequestUri(), PHP_URL_PATH) ?: '';
         $method = $this->request->getMethod();
+        $remoteIp = (string)$this->request->getRemoteAddress();
 
-        $ok = $this->crypto->verifyS2sSignature(
+        if ($nodeUid === '') {
+            $missing = ['X-MF-Node-Id'];
+            if ($timestamp === '') $missing[] = 'X-MF-Timestamp';
+            if ($nonce === '') $missing[] = 'X-MF-Nonce';
+            if ($signature === '') $missing[] = 'X-MF-Signature';
+            $this->lastAuthError = [
+                'http_status' => Http::STATUS_FORBIDDEN,
+                'reason' => 'missing_headers',
+                'detail' => 'missing: ' . implode(', ', $missing),
+                'skew_sec' => null,
+            ];
+            $this->debug?->record([
+                'dir' => 'IN',
+                'method' => $method,
+                'path' => $requestUri,
+                'http_status' => Http::STATUS_FORBIDDEN,
+                'reason' => 'missing_headers',
+                'detail' => $this->lastAuthError['detail'],
+                'remote_ip' => $remoteIp,
+            ]);
+            if ($this->debug === null && $this->logger !== null) {
+                $this->logger->warning('S2S IN rejected: missing_headers ' . $this->lastAuthError['detail'], ['app' => Application::APP_ID]);
+            }
+            return null;
+        }
+
+        $node = $this->nodeMapper->findByUid($nodeUid);
+        if ($node === null || $node->getIsLocal()) {
+            $this->lastAuthError = [
+                'http_status' => Http::STATUS_FORBIDDEN,
+                'reason' => 'unknown_node',
+                'detail' => $node === null
+                    ? 'node_uid not registered locally: ' . substr($nodeUid, 0, 64)
+                    : 'caller node_uid matches local node',
+                'skew_sec' => null,
+            ];
+            $this->debug?->record([
+                'dir' => 'IN',
+                'peer_uid' => $nodeUid,
+                'method' => $method,
+                'path' => $requestUri,
+                'http_status' => Http::STATUS_FORBIDDEN,
+                'reason' => 'unknown_node',
+                'detail' => $this->lastAuthError['detail'],
+                'remote_ip' => $remoteIp,
+            ]);
+            if ($this->debug === null && $this->logger !== null) {
+                $this->logger->warning('S2S IN rejected: unknown_node ' . $nodeUid, ['app' => Application::APP_ID]);
+            }
+            return null;
+        }
+
+        $res = $this->crypto->verifyS2sSignatureWithReason(
             $nodeUid,
             $node->getPublicKey(),
             $method,
@@ -578,8 +668,66 @@ class S2sController extends Controller {
             $signature
         );
 
-        if (!$ok) {
+        if (!$res['ok']) {
+            $httpStatus = $res['reason'] === 'nonce_db_error' ? 503 : Http::STATUS_FORBIDDEN;
+            $this->lastAuthError = [
+                'http_status' => $httpStatus,
+                'reason' => $res['reason'],
+                'detail' => $res['detail'],
+                'skew_sec' => $res['skew_sec'],
+            ];
+            $this->debug?->record([
+                'dir' => 'IN',
+                'peer_uid' => $nodeUid,
+                'peer_name' => $node->getDisplayName(),
+                'method' => $method,
+                'path' => $requestUri,
+                'http_status' => $httpStatus,
+                'reason' => $res['reason'],
+                'detail' => $res['detail'],
+                'remote_ip' => $remoteIp,
+                'skew_sec' => $res['skew_sec'],
+            ]);
+            $this->debug?->recordPeerDiagnostic($nodeUid, [
+                'ok' => false,
+                'http_status' => $httpStatus,
+                'reason' => $res['reason'],
+                'detail' => $res['detail'],
+                'skew_sec' => $res['skew_sec'],
+                'source' => 's2s_in',
+            ]);
+            if ($this->debug === null && $this->logger !== null) {
+                $this->logger->warning('S2S IN rejected: ' . $res['reason'] . ' ' . $res['detail'], ['app' => Application::APP_ID]);
+            }
             return null;
+        }
+
+        $driftWarn = $res['skew_sec'] !== null && abs($res['skew_sec']) > S2sDebugService::CLOCK_WARN_SECONDS;
+        $this->debug?->record([
+            'dir' => 'IN',
+            'peer_uid' => $nodeUid,
+            'peer_name' => $node->getDisplayName(),
+            'method' => $method,
+            'path' => $requestUri,
+            'http_status' => Http::STATUS_OK,
+            'reason' => $driftWarn ? 'clock_drift' : 'ok',
+            'detail' => $driftWarn ? sprintf('skew=%+ds', $res['skew_sec']) : '',
+            'remote_ip' => $remoteIp,
+            'skew_sec' => $res['skew_sec'],
+        ]);
+        if ($this->debug !== null) {
+            $prevDiag = $this->debug->getPeerDiagnostics()[$nodeUid] ?? null;
+            $hadError = is_array($prevDiag) && empty($prevDiag['ok']);
+            if ($hadError || $driftWarn) {
+                $this->debug->recordPeerDiagnostic($nodeUid, [
+                    'ok' => true,
+                    'http_status' => Http::STATUS_OK,
+                    'reason' => $driftWarn ? 'clock_drift' : 'ok',
+                    'detail' => $driftWarn ? sprintf('skew=%+ds', $res['skew_sec']) : '',
+                    'skew_sec' => $res['skew_sec'],
+                    'source' => 's2s_in',
+                ]);
+            }
         }
 
         $node->setStatus('online');

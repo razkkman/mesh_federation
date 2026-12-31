@@ -87,7 +87,8 @@ Each resource specifies a `failover_policy`:
 - Every S2S request is signed with:
   - Headers `X-MF-Node-Id`, `X-MF-Timestamp`, `X-MF-Nonce`, `X-MF-Signature` (Ed25519 signature over `METHOD + PATH + TIMESTAMP + NONCE + SHA256(BODY)`);
   - Replay protection via a ±120s timestamp window and nonce tracking in `oc_mf_nonces` (pruned **hourly** alongside `mf_audit_log` retention inside `SyncQueueJob`).
-- **Transitive partial-mesh relay (`POST /s2s/v1/relay`):** When two nodes lack a direct link (or a direct transport hop fails), requests relay via an intermediate linked peer preserving end-to-end Ed25519 headers, restricted to `/s2s/v1/health` and `/s2s/v1/resources/*` (no `/relay` chaining) with a max **3-hop** limit.
+  - **Structured Auth Diagnostics & `503` vs `403` (`v0.6.9`):** `CryptoService::verifyS2sSignatureWithReason()` distinguishes `missing_headers`, `unknown_node`, `timestamp_format`, `timestamp_skew`, `bad_key_or_sig_encoding`, `bad_key_or_sig_length`, `signature_mismatch`, `replay_nonce` (`HTTP 403`), and `nonce_db_error` (`HTTP 503`). `/s2s/v1/health` and auth error responses return `server_time` so `probePeer()` (`8s` timeout + 1 transient transport retry) surfaces clock drift warnings past `±15s`. All failures and drift warnings are appended to a capped `512 KiB` JSONL ring log (`<datadirectory>/mf-s2s-debug.log`) via `S2sDebugService` and exposed to admins via `GET /api/v1/debug`, `POST /api/v1/debug/toggle`, and `POST /api/v1/debug/clear`.
+- **Transitive partial-mesh relay (`POST /s2s/v1/relay`):** When two nodes lack a direct link (or a direct transport hop fails), requests relay via an intermediate linked peer with a **freshly signed nonce/timestamp** (preserving end-to-end Ed25519 verification while avoiding `replay_nonce` after timed-out direct attempts), restricted to `/s2s/v1/health` and `/s2s/v1/resources/*` (no `/relay` chaining) with a max **3-hop** limit.
 - **OnlyOffice JWT verification:** Enforces `alg = HS256` and validates `nbf` (not-before) claims when JWT signing is enabled.
 
 ---
@@ -106,7 +107,7 @@ Table prefix: `oc_mf_*` (migration `Version0002Date20261226000000` adds `mf_shar
 
 ---
 
-## 5. Implemented Stages in `/code` (Current as of `0.6.8`)
+## 5. Implemented Stages in `/code` (Current as of `0.6.9`)
 - **Stage 1:** Nextcloud app skeleton (`code/mesh_federation`) + local multi-node Docker testbed (`code/dev-cluster`: $N$ nodes of Nextcloud + PostgreSQL + Redis + OnlyOffice DS + Nginx) and VirtualBox provisioning script (`code/dev-cluster/vm/provision_vm.py`).
 - **Stage 2:** S2S cryptography (Ed25519), node and arbitrary link graph registry (`mf_nodes`, `mf_links`), CLI (`occ mesh:*`), Admin UI, and Nginx automation (`mf-nginx-apply`, `install-nginx-helper.sh`, `mf-elevate.py`, `occ mesh:nginx:apply`).
 - **Stage 3:** Federated resource registry (`mf_resources`), granular sharing with Nextcloud share sync (`NextcloudShareListener`), unshare & deletion sync (`BeforeNodeDeletedEvent`), and anti-rollback replication (`epoch`/`revision`/`sha256`).
