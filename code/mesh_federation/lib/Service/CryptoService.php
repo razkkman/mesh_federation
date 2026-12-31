@@ -217,6 +217,119 @@ class CryptoService {
         ];
     }
 
+    /**
+     * Verify an incoming S2S Ed25519 signature and return structured diagnostic details.
+     *
+     * @return array{ok: bool, reason: string, detail: string, skew_sec: ?int}
+     */
+    public function verifyS2sSignatureWithReason(
+        string $nodeUid,
+        string $publicKeyB64,
+        string $method,
+        string $path,
+        string $timestamp,
+        string $nonce,
+        string $body,
+        string $signatureB64,
+    ): array {
+        $missing = [];
+        if ($nodeUid === '') {
+            $missing[] = 'X-MF-Node-Id';
+        }
+        if ($publicKeyB64 === '') {
+            $missing[] = 'public_key';
+        }
+        if ($timestamp === '') {
+            $missing[] = 'X-MF-Timestamp';
+        }
+        if ($nonce === '') {
+            $missing[] = 'X-MF-Nonce';
+        }
+        if ($signatureB64 === '') {
+            $missing[] = 'X-MF-Signature';
+        }
+        if (!empty($missing)) {
+            return [
+                'ok' => false,
+                'reason' => 'missing_headers',
+                'detail' => 'missing: ' . implode(', ', $missing),
+                'skew_sec' => null,
+            ];
+        }
+
+        if (!ctype_digit($timestamp)) {
+            return [
+                'ok' => false,
+                'reason' => 'timestamp_format',
+                'detail' => 'X-MF-Timestamp must be unix seconds integer',
+                'skew_sec' => null,
+            ];
+        }
+
+        $skewSec = (int)$timestamp - time();
+        if (abs($skewSec) > 120) {
+            return [
+                'ok' => false,
+                'reason' => 'timestamp_skew',
+                'detail' => sprintf('skew=%+ds (limit ±120s)', $skewSec),
+                'skew_sec' => $skewSec,
+            ];
+        }
+
+        $publicKey = base64_decode($publicKeyB64, true);
+        $signature = base64_decode($signatureB64, true);
+        if ($publicKey === false || $signature === false) {
+            return [
+                'ok' => false,
+                'reason' => 'bad_key_or_sig_encoding',
+                'detail' => $publicKey === false ? 'stored public_key is not valid base64' : 'X-MF-Signature is not valid base64',
+                'skew_sec' => $skewSec,
+            ];
+        }
+        if (strlen($publicKey) !== SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES || strlen($signature) !== SODIUM_CRYPTO_SIGN_BYTES) {
+            return [
+                'ok' => false,
+                'reason' => 'bad_key_or_sig_length',
+                'detail' => sprintf(
+                    'key=%dB (need %dB), sig=%dB (need %dB)',
+                    strlen($publicKey),
+                    SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES,
+                    strlen($signature),
+                    SODIUM_CRYPTO_SIGN_BYTES
+                ),
+                'skew_sec' => $skewSec,
+            ];
+        }
+
+        $normalizedPath = preg_replace('#^/index\.php#', '', $path) ?? $path;
+        $canonical = $this->buildCanonicalString($method, $path, $timestamp, $nonce, $body);
+        if (!sodium_crypto_sign_verify_detached($signature, $canonical, $publicKey)) {
+            return [
+                'ok' => false,
+                'reason' => 'signature_mismatch',
+                'detail' => sprintf('%s %s (check peer public_key, proxy path rewrite, or body alteration)', strtoupper($method), $normalizedPath),
+                'skew_sec' => $skewSec,
+            ];
+        }
+
+        $nonceRes = $this->consumeNonceWithReason($nodeUid, $nonce);
+        if (!$nonceRes['ok']) {
+            return [
+                'ok' => false,
+                'reason' => $nonceRes['reason'],
+                'detail' => $nonceRes['detail'],
+                'skew_sec' => $skewSec,
+            ];
+        }
+
+        return [
+            'ok' => true,
+            'reason' => 'ok',
+            'detail' => '',
+            'skew_sec' => $skewSec,
+        ];
+    }
+
     public function verifyS2sSignature(
         string $nodeUid,
         string $publicKeyB64,
@@ -227,28 +340,16 @@ class CryptoService {
         string $body,
         string $signatureB64,
     ): bool {
-        if ($nodeUid === '' || $publicKeyB64 === '' || $timestamp === '' || $nonce === '' || $signatureB64 === '') {
-            return false;
-        }
-        if (!ctype_digit($timestamp) || abs(time() - (int)$timestamp) > 120) {
-            return false;
-        }
-
-        $publicKey = base64_decode($publicKeyB64, true);
-        $signature = base64_decode($signatureB64, true);
-        if ($publicKey === false || $signature === false) {
-            return false;
-        }
-        if (strlen($publicKey) !== SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES || strlen($signature) !== SODIUM_CRYPTO_SIGN_BYTES) {
-            return false;
-        }
-
-        $canonical = $this->buildCanonicalString($method, $path, $timestamp, $nonce, $body);
-        if (!sodium_crypto_sign_verify_detached($signature, $canonical, $publicKey)) {
-            return false;
-        }
-
-        return $this->consumeNonce($nodeUid, $nonce);
+        return $this->verifyS2sSignatureWithReason(
+            $nodeUid,
+            $publicKeyB64,
+            $method,
+            $path,
+            $timestamp,
+            $nonce,
+            $body,
+            $signatureB64
+        )['ok'];
     }
 
     private function buildCanonicalString(string $method, string $path, string $timestamp, string $nonce, string $body): string {
@@ -256,7 +357,10 @@ class CryptoService {
         return strtoupper($method) . "\n" . $normalizedPath . "\n" . $timestamp . "\n" . $nonce . "\n" . hash('sha256', $body);
     }
 
-    private function consumeNonce(string $nodeUid, string $nonce): bool {
+    /**
+     * @return array{ok: bool, reason: string, detail: string}
+     */
+    private function consumeNonceWithReason(string $nodeUid, string $nonce): array {
         $now = time();
         try {
             $ins = $this->db->getQueryBuilder();
@@ -267,10 +371,27 @@ class CryptoService {
                     'expires_at' => $ins->createNamedParameter($now + 180, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
                 ]);
             $ins->executeStatement();
-            return true;
-        } catch (\Throwable) {
-            // Unique index violation => replay attempt
-            return false;
+            return ['ok' => true, 'reason' => 'ok', 'detail' => ''];
+        } catch (\Throwable $e) {
+            $msg = $e->getMessage();
+            $lower = strtolower($msg);
+            $isUnique = $e instanceof \Doctrine\DBAL\Exception\UniqueConstraintViolationException
+                || str_contains($lower, '23505')
+                || str_contains($lower, 'unique constraint')
+                || str_contains($lower, 'duplicate key')
+                || str_contains($lower, 'duplicate entry');
+            if ($isUnique) {
+                return [
+                    'ok' => false,
+                    'reason' => 'replay_nonce',
+                    'detail' => 'nonce already used within 180s replay window',
+                ];
+            }
+            return [
+                'ok' => false,
+                'reason' => 'nonce_db_error',
+                'detail' => mb_substr(preg_replace('/[\x00-\x1f\x7f]+/', ' ', $msg) ?? $msg, 0, 220),
+            ];
         }
     }
 

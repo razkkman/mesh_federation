@@ -30,6 +30,7 @@ class TopologyService {
         private IConfig $config,
         private IUserManager $userManager,
         private IGroupManager $groupManager,
+        private ?S2sDebugService $debug = null,
     ) {}
 
     public function initLocalNode(
@@ -204,36 +205,106 @@ class TopologyService {
             throw new RuntimeException('Peer node not found: ' . $peerUid);
         }
 
+        $maxAttempts = 2;
+        $lastErr = null;
+        $attempt = 0;
         $start = microtime(true);
-        try {
-            $res = $this->s2sClient->requestJson($peer, 'GET', '/s2s/v1/health', [], 4);
-            $latencyMs = (int)round((microtime(true) - $start) * 1000);
-            $peer->setStatus('online');
-            $peer->setLastSeenAt(time());
-            $this->nodeMapper->update($peer);
 
-            $link = $this->linkMapper->findByPeerUid($peerUid);
-            if ($link !== null) {
-                $link->setLatencyMs($latencyMs);
-                $link->setStatus('connected');
-                $link->setUpdatedAt(time());
-                $this->linkMapper->update($link);
+        while ($attempt < $maxAttempts) {
+            $attempt++;
+            try {
+                $res = $this->s2sClient->requestJson($peer, 'GET', '/s2s/v1/health', [], 8);
+                $latencyMs = (int)round((microtime(true) - $start) * 1000);
+                $remoteTime = isset($res['server_time']) && is_numeric($res['server_time'])
+                    ? (int)$res['server_time']
+                    : (isset($res['time']) && is_numeric($res['time']) ? (int)$res['time'] : null);
+                $skewSec = $remoteTime !== null ? ($remoteTime - time()) : null;
+                $driftWarn = $skewSec !== null && abs($skewSec) > S2sDebugService::CLOCK_WARN_SECONDS;
+
+                $peer->setStatus('online');
+                $peer->setLastSeenAt(time());
+                $this->nodeMapper->update($peer);
+
+                $link = $this->linkMapper->findByPeerUid($peerUid);
+                if ($link !== null) {
+                    $link->setLatencyMs($latencyMs);
+                    $link->setStatus('connected');
+                    $link->setUpdatedAt(time());
+                    $this->linkMapper->update($link);
+                }
+
+                $this->debug?->recordPeerDiagnostic($peerUid, [
+                    'ok' => true,
+                    'http_status' => 200,
+                    'latency_ms' => $latencyMs,
+                    'reason' => $driftWarn ? 'clock_drift' : 'ok',
+                    'detail' => $driftWarn ? sprintf('clock drift %+ds (limit ±120s)', $skewSec) : '',
+                    'skew_sec' => $skewSec,
+                    'remote_time' => $remoteTime,
+                    'source' => 'probe',
+                ]);
+
+                return [
+                    'online' => true,
+                    'latency_ms' => $latencyMs,
+                    'skew_sec' => $skewSec,
+                    'remote_time' => $remoteTime,
+                    'clock_warning' => $driftWarn,
+                    'retried' => $attempt > 1,
+                    'remote' => $res,
+                ];
+            } catch (\Throwable $e) {
+                $lastErr = $e;
+                // Retry once with a fresh nonce only on transient transport failures (not HTTP 4xx/5xx)
+                if ((int)$e->getCode() !== 0 || $attempt >= $maxAttempts) {
+                    break;
+                }
+                usleep(150000);
             }
-
-            return ['online' => true, 'latency_ms' => $latencyMs, 'remote' => $res];
-        } catch (\Throwable $e) {
-            $peer->setStatus('offline');
-            $this->nodeMapper->update($peer);
-
-            $link = $this->linkMapper->findByPeerUid($peerUid);
-            if ($link !== null) {
-                $link->setStatus('unreachable');
-                $link->setUpdatedAt(time());
-                $this->linkMapper->update($link);
-            }
-
-            return ['online' => false, 'error' => $e->getMessage()];
         }
+
+        $latencyMs = (int)round((microtime(true) - $start) * 1000);
+        $info = ($lastErr !== null && $this->debug !== null)
+            ? $this->debug->classifyError($lastErr)
+            : [
+                'http_status' => $lastErr !== null ? (int)$lastErr->getCode() : 0,
+                'reason' => ($lastErr !== null && (int)$lastErr->getCode() > 0) ? ('http_' . (int)$lastErr->getCode()) : 'network_error',
+                'detail' => $lastErr?->getMessage() ?? 'Unknown probe error',
+                'skew_sec' => null,
+                'remote_time' => null,
+            ];
+
+        $peer->setStatus('offline');
+        $this->nodeMapper->update($peer);
+
+        $link = $this->linkMapper->findByPeerUid($peerUid);
+        if ($link !== null) {
+            $link->setStatus('unreachable');
+            $link->setUpdatedAt(time());
+            $this->linkMapper->update($link);
+        }
+
+        $this->debug?->recordPeerDiagnostic($peerUid, [
+            'ok' => false,
+            'http_status' => $info['http_status'],
+            'latency_ms' => $latencyMs,
+            'reason' => $info['reason'],
+            'detail' => $info['detail'],
+            'skew_sec' => $info['skew_sec'],
+            'remote_time' => $info['remote_time'],
+            'source' => 'probe',
+        ]);
+
+        return [
+            'online' => false,
+            'latency_ms' => $latencyMs,
+            'error' => $lastErr?->getMessage() ?? 'Unknown probe error',
+            'http_status' => $info['http_status'],
+            'reason' => $info['reason'],
+            'detail' => $info['detail'],
+            'skew_sec' => $info['skew_sec'],
+            'retried' => $attempt > 1,
+        ];
     }
 
     public function isPeerOnline(Node $peer): bool {
@@ -260,6 +331,7 @@ class TopologyService {
             'proxy_ssl_ca_path' => $this->getProxySslCaPath(),
             'audit_retention_days' => $this->getAuditRetentionDays(),
             'system_config' => $this->getSystemConfigStatus(),
+            'peer_diagnostics' => $this->debug?->getPeerDiagnostics() ?? [],
             'nodes' => $nodes,
             'links' => $links,
         ];
