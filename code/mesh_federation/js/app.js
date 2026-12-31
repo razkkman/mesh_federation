@@ -231,6 +231,7 @@
     window.addEventListener('resize', closeActionMenu);
 
     let topologyCache = null;
+    let debugCache = null;
     let localFilesCache = null;
     let resourcesCache = null;
     let nginxStatusCache = null;
@@ -258,6 +259,7 @@
             const summaryEl = document.getElementById('mf-local-summary');
             if (summaryEl) summaryEl.textContent = t('user_mode');
         }
+        if (debugCache) renderDebugData(debugCache);
         if (localFilesCache) renderLocalFiles(localFilesCache);
         if (resourcesCache) renderResources(resourcesCache);
         if (isAdmin) loadFolders();
@@ -287,6 +289,8 @@
             }
             if (btn.dataset.tab === 'nginx') {
                 loadNginxSnippet();
+            } else if (btn.dataset.tab === 'topology') {
+                loadDebugInfo();
             } else if (btn.dataset.tab === 'docs') {
                 loadDocsList(docsLoadedLang !== I18N.getLang());
             }
@@ -393,10 +397,21 @@
         if (!tbody) return;
         const linkByPeer = {};
         (data.links || []).forEach((l) => { linkByPeer[l.peer_node_uid] = l; });
+        const diagByPeer = data.peer_diagnostics || {};
 
         const peers = (data.nodes || []).filter((n) => !n.is_local);
         tbody.innerHTML = peers.map((n) => {
             const link = linkByPeer[n.node_uid] || { connection_mode: 'proxy', latency_ms: 0, status: n.status };
+            const diag = diagByPeer[n.node_uid] || null;
+            let diagChipHtml = '';
+            if (diag && !diag.ok && diag.reason) {
+                const statusPart = diag.http_status > 0 ? `HTTP ${diag.http_status} · ` : '';
+                const tipTxt = [statusPart + diag.reason, diag.detail].filter(Boolean).join(' — ');
+                diagChipHtml = `<button type="button" class="mf-diag-chip err" data-uid="${esc(n.node_uid)}" data-tip="${esc(tipTxt)}">${esc(statusPart + diag.reason)}</button>`;
+            } else if (diag && diag.skew_sec != null && Math.abs(Number(diag.skew_sec)) > 15) {
+                const skewStr = `${Number(diag.skew_sec) > 0 ? '+' : ''}${diag.skew_sec}s`;
+                diagChipHtml = `<button type="button" class="mf-diag-chip warn" data-uid="${esc(n.node_uid)}" data-tip="${esc(t('debug_skew_tip', { skew: skewStr }))}">${esc(t('debug_skew_badge', { skew: skewStr }))}</button>`;
+            }
             return `<tr>
                 <td><strong>${esc(n.display_name)}</strong></td>
                 <td>
@@ -412,7 +427,12 @@
                         <option value="direct" ${link.connection_mode === 'direct' ? 'selected' : ''}>direct</option>
                     </select>
                 </td>
-                <td><span class="mf-badge ${esc(n.status)}">${esc(n.status)} (${esc(link.latency_ms)} ms)</span></td>
+                <td>
+                    <div class="mf-peer-status-cell">
+                        <span class="mf-badge ${esc(n.status)}">${esc(n.status)} (${esc(link.latency_ms)} ms)</span>
+                        ${diagChipHtml}
+                    </div>
+                </td>
                 <td>
                     <div class="mf-actions">
                         <button type="button" class="mf-btn mf-probe-btn" data-uid="${esc(n.node_uid)}" data-tip="${esc(t('probe_btn_tip'))}">${ICONS.pulse}<span>${esc(t('btn_probe'))}</span></button>
@@ -440,12 +460,38 @@
             btn.addEventListener('click', () => copyText(btn.dataset.uid, btn));
         });
 
+        tbody.querySelectorAll('.mf-diag-chip').forEach((chip) => {
+            chip.addEventListener('click', () => {
+                const card = document.getElementById('mf-debug-card');
+                if (card) {
+                    card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }
+                loadDebugInfo();
+            });
+        });
+
         tbody.querySelectorAll('.mf-probe-btn').forEach((btn) => {
             btn.addEventListener('click', () => withBusy(btn, async () => {
                 try {
                     const res = await api('/api/v1/peers/' + encodeURIComponent(btn.dataset.uid) + '/probe', 'POST', {});
-                    showAlert(res.online ? t('peer_online', { ms: res.latency_ms }) : t('peer_offline', { err: res.error }), !res.online);
+                    if (res.online) {
+                        if (res.clock_warning && res.skew_sec != null) {
+                            const skewStr = `${Number(res.skew_sec) > 0 ? '+' : ''}${res.skew_sec}s`;
+                            showAlert(t('peer_online_skew', { ms: res.latency_ms, skew: skewStr }), true);
+                        } else {
+                            const retrySuffix = res.retried ? ` (${t('debug_retried')})` : '';
+                            showAlert(t('peer_online', { ms: res.latency_ms }) + retrySuffix);
+                        }
+                    } else {
+                        const parts = [];
+                        if (res.http_status > 0) parts.push(`HTTP ${res.http_status}`);
+                        if (res.reason) parts.push(res.reason);
+                        if (res.detail) parts.push(res.detail);
+                        const errTxt = parts.length ? parts.join(' · ') : (res.error || 'unknown');
+                        showAlert(t('peer_offline', { err: errTxt }), true);
+                    }
                     loadTopology();
+                    loadDebugInfo();
                 } catch (e) {
                     showAlert(e.message, true);
                 }
@@ -1349,6 +1395,130 @@
         });
     }
 
+    function formatBytes(bytes) {
+        if (bytes == null || Number.isNaN(Number(bytes))) return '—';
+        const n = Number(bytes);
+        if (n < 1024) return `${n} B`;
+        if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`;
+        if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
+        return `${(n / (1024 * 1024 * 1024)).toFixed(1)} GiB`;
+    }
+
+    function renderDebugData(data) {
+        const toggleEl = document.getElementById('mf-debug-toggle');
+        if (toggleEl) toggleEl.checked = Boolean(data.debug_enabled);
+
+        const envBox = document.getElementById('mf-debug-env');
+        const env = data.env || {};
+        if (envBox) {
+            const cronAge = env.lastcron_age_sec != null ? `${env.lastcron_age_sec}s` : '—';
+            const inetVal = env.has_internet_connection === false
+                ? 'false'
+                : (env.has_internet_connection === true ? 'true' : 'unset');
+            const items = [
+                {
+                    label: t('debug_env_version'),
+                    val: `v${env.app_version || '?'} · PHP ${env.php_version || '?'} (${env.php_sapi || '?'})`,
+                    cls: '',
+                },
+                {
+                    label: t('debug_env_time'),
+                    val: env.server_time_iso || '—',
+                    cls: '',
+                },
+                {
+                    label: t('debug_env_memory'),
+                    val: `${env.memory_limit || '?'} / ${env.max_execution_time != null ? env.max_execution_time + 's' : '?'}`,
+                    cls: '',
+                },
+                {
+                    label: t('debug_env_disk'),
+                    val: `data: ${formatBytes(env.datadirectory_free_bytes)} · tmp: ${formatBytes(env.pull_temp_free_bytes)}`,
+                    cls: '',
+                },
+                {
+                    label: t('debug_env_net'),
+                    val: `local_remote=${env.allow_local_remote_servers ? 'true' : 'false'} · internet=${inetVal}`,
+                    cls: env.allow_local_remote_servers ? 'ok' : 'warn',
+                },
+                {
+                    label: t('debug_env_proxies'),
+                    val: `domains=${env.trusted_domains_count ?? 0} · proxies=${env.trusted_proxies_count ?? 0}${env.overwriteprotocol ? ' · ' + env.overwriteprotocol : ''}`,
+                    cls: '',
+                },
+                {
+                    label: t('debug_env_cron'),
+                    val: `${env.backgroundjobs_mode || '?'} (age ${cronAge}) · queue=${env.sync_queue_depth ?? 0}`,
+                    cls: (env.backgroundjobs_mode === 'cron' && env.lastcron_age_sec != null && env.lastcron_age_sec > 900) ? 'warn' : '',
+                },
+                {
+                    label: t('debug_env_log'),
+                    val: `${formatBytes(env.log_size_bytes)} / ${formatBytes(env.log_max_bytes)}`,
+                    cls: '',
+                    tip: env.log_path || '',
+                },
+            ];
+            envBox.innerHTML = items.map((it) => `
+                <div class="mf-debug-stat ${it.cls}" ${it.tip ? `data-tip="${esc(it.tip)}"` : ''}>
+                    <span class="mf-debug-stat-label">${esc(it.label)}</span>
+                    <span class="mf-debug-stat-val">${esc(it.val)}</span>
+                </div>
+            `).join('');
+        }
+
+        const tbody = document.getElementById('mf-debug-tbody');
+        if (!tbody) return;
+        const events = Array.isArray(data.events) ? data.events : [];
+        if (!events.length) {
+            tbody.innerHTML = `<tr><td colspan="7" class="mf-hint">${esc(t('debug_empty'))}</td></tr>`;
+            return;
+        }
+        tbody.innerHTML = events.map((ev) => {
+            const iso = String(ev.time || '');
+            const shortTime = iso.includes('T') ? iso.split('T')[1].replace('Z', '').slice(0, 8) : iso;
+            const status = Number(ev.http_status || 0);
+            const reason = String(ev.reason || '');
+            const isOk = status >= 200 && status < 400 && (!reason || reason === 'ok');
+            const isWarn = reason === 'clock_drift';
+            const badgeCls = isOk ? 'online' : (isWarn ? 'pending' : 'offline');
+            const peerLabel = ev.peer_name || (ev.peer_uid ? `${String(ev.peer_uid).slice(0, 8)}…` : (ev.remote_ip || '—'));
+            const peerTip = [ev.peer_uid, ev.remote_ip ? `ip=${ev.remote_ip}` : ''].filter(Boolean).join(' · ');
+            const statusTxt = status > 0 ? String(status) : 'NET';
+            const latTxt = ev.latency_ms != null ? ` (${ev.latency_ms} ms)` : '';
+            const dir = String(ev.dir || 'IN').toUpperCase() === 'OUT' ? 'OUT' : 'IN';
+            const rawDetail = String(ev.detail || '');
+            const hasSkewInDetail = rawDetail.includes('skew=');
+            const skewTxt = (ev.skew_sec != null && !hasSkewInDetail && Number(ev.skew_sec) !== 0)
+                ? ` [skew ${Number(ev.skew_sec) > 0 ? '+' : ''}${ev.skew_sec}s]`
+                : '';
+            const fullPath = String(ev.path || '');
+            const shortPath = fullPath.replace(/^\/index\.php\/apps\/mesh_federation/, '') || fullPath;
+            return `<tr class="mf-debug-row ${isOk ? '' : (isWarn ? 'is-warn' : 'is-err')}">
+                <td class="mf-nowrap"><code data-tip="${esc(iso)}">${esc(shortTime)}</code></td>
+                <td class="mf-nowrap"><span class="mf-dir-pill ${dir === 'OUT' ? 'out' : 'in'}">${esc(dir)}</span></td>
+                <td class="mf-nowrap"><span ${peerTip ? `data-tip="${esc(peerTip)}"` : ''}>${esc(peerLabel)}</span></td>
+                <td class="mf-debug-path"><code data-tip="${esc((ev.method || '') + ' ' + fullPath)}">${esc((ev.method || '') + ' ' + shortPath)}</code></td>
+                <td class="mf-nowrap"><span class="mf-badge ${badgeCls}">${esc(statusTxt + latTxt)}</span></td>
+                <td class="mf-nowrap"><code class="mf-reason-code ${badgeCls}">${esc(reason || '—')}</code></td>
+                <td class="mf-debug-detail">${esc((rawDetail || '—') + skewTxt)}</td>
+            </tr>`;
+        }).join('');
+    }
+
+    async function loadDebugInfo() {
+        if (!isAdmin) return;
+        const tbody = document.getElementById('mf-debug-tbody');
+        try {
+            const data = await api('/api/v1/debug?limit=100');
+            debugCache = data;
+            renderDebugData(data);
+        } catch (err) {
+            if (tbody) {
+                tbody.innerHTML = `<tr><td colspan="7" class="mf-hint">${esc(t('debug_load_err', { err: err.message }))}</td></tr>`;
+            }
+        }
+    }
+
     async function loadFolders() {
         const box = document.getElementById('mf-folders-list');
         if (!box || !isAdmin) return;
@@ -1621,6 +1791,64 @@
                 } catch (e) {
                     showAlert(e.message, true);
                 }
+            });
+        }
+
+        const debugToggle = document.getElementById('mf-debug-toggle');
+        if (debugToggle) {
+            debugToggle.addEventListener('change', async () => {
+                try {
+                    const res = await api('/api/v1/debug/toggle', 'POST', { enabled: debugToggle.checked });
+                    showAlert(res.debug_enabled ? t('debug_enabled_ok') : t('debug_disabled_ok'));
+                    loadDebugInfo();
+                } catch (e) {
+                    debugToggle.checked = !debugToggle.checked;
+                    showAlert(e.message, true);
+                }
+            });
+        }
+
+        const debugRefresh = document.getElementById('mf-debug-refresh');
+        if (debugRefresh) {
+            debugRefresh.addEventListener('click', () => withBusy(debugRefresh, async () => {
+                await Promise.all([loadDebugInfo(), loadTopology()]);
+            }));
+        }
+
+        const debugCopy = document.getElementById('mf-debug-copy');
+        if (debugCopy) {
+            debugCopy.addEventListener('click', async () => {
+                if (!debugCache) await loadDebugInfo();
+                if (!debugCache) return;
+                const report = JSON.stringify({
+                    generated_at: new Date().toISOString(),
+                    env: debugCache.env || {},
+                    peer_diagnostics: debugCache.peer_diagnostics || {},
+                    events: (debugCache.events || []).slice(0, 100),
+                }, null, 2);
+                copyText(report, debugCopy);
+            });
+        }
+
+        const debugClear = document.getElementById('mf-debug-clear');
+        if (debugClear) {
+            debugClear.addEventListener('click', async () => {
+                const ok = await confirmModal({
+                    title: t('confirm_title_danger'),
+                    message: t('debug_clear_confirm'),
+                    confirmLabel: t('debug_clear'),
+                    danger: true,
+                });
+                if (!ok) return;
+                withBusy(debugClear, async () => {
+                    try {
+                        await api('/api/v1/debug/clear', 'POST', {});
+                        showAlert(t('debug_cleared_ok'));
+                        loadDebugInfo();
+                    } catch (e) {
+                        showAlert(e.message, true);
+                    }
+                });
             });
         }
     }

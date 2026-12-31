@@ -329,6 +329,52 @@ style('mesh_federation', 'style');
                     <button type="button" id="mf-peer-edit-cancel" class="mf-btn" data-i18n="share_cancel" data-i18n-tip="btn_cancel_tip" data-tip="Cancel without saving">Cancel</button>
                 </div>
             </div>
+
+            <div id="mf-debug-card" class="mf-card">
+                <div class="mf-debug-head">
+                    <div class="mf-debug-title-wrap">
+                        <h3 data-i18n="debug_title">S2S Diagnostics &amp; Debug Log</h3>
+                        <p class="mf-hint" data-i18n="debug_desc">Errors, HTTP 403/503 reasons, and clock drift (&gt;15s) are always captured in a 512 KiB ring log. Enable verbose mode to also record successful 200 OK S2S requests.</p>
+                    </div>
+                    <div class="mf-actions mf-debug-actions">
+                        <label class="mf-debug-toggle" data-i18n-tip="debug_toggle_tip" data-tip="Log successful 200 OK S2S calls in addition to errors and clock drift warnings">
+                            <input type="checkbox" id="mf-debug-toggle">
+                            <span data-i18n="debug_toggle_label">Verbose S2S Debug</span>
+                        </label>
+                        <button type="button" id="mf-debug-refresh" class="mf-btn" data-i18n-tip="debug_refresh_tip" data-tip="Reload server environment diagnostics and recent S2S events">
+                            <svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                            <span data-i18n="debug_refresh">Refresh</span>
+                        </button>
+                        <button type="button" id="mf-debug-copy" class="mf-btn" data-i18n-tip="debug_copy_tip" data-tip="Copy sanitized JSON diagnostics report (no secrets or private keys) to clipboard">
+                            <svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                            <span data-i18n="debug_copy">Copy Report</span>
+                        </button>
+                        <button type="button" id="mf-debug-clear" class="mf-btn danger" data-i18n-tip="debug_clear_tip" data-tip="Truncate the S2S debug log file (mf-s2s-debug.log)">
+                            <svg class="mf-icon mf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+                            <span data-i18n="debug_clear">Clear Log</span>
+                        </button>
+                    </div>
+                </div>
+                <div id="mf-debug-env" class="mf-debug-env"></div>
+                <div class="mf-table-wrap">
+                    <table class="mf-table mf-table-debug">
+                        <thead>
+                        <tr>
+                            <th data-i18n="debug_col_time">Time</th>
+                            <th data-i18n="debug_col_dir">Dir</th>
+                            <th data-i18n="debug_col_peer">Peer</th>
+                            <th data-i18n="debug_col_request">Request</th>
+                            <th data-i18n="debug_col_status">Status</th>
+                            <th data-i18n="debug_col_reason">Reason</th>
+                            <th data-i18n="debug_col_detail">Detail</th>
+                        </tr>
+                        </thead>
+                        <tbody id="mf-debug-tbody">
+                        <tr><td colspan="7" data-i18n="debug_loading">Loading diagnostics...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         </section>
 
         <section id="mf-tab-nginx" class="mf-tab-panel" style="display:none;">

@@ -87,7 +87,8 @@ tags: [federation, nextcloud_app, architecture, specification, onlyoffice, mesh]
 - Каждый S2S-запрос подписывается:
   - заголовки `X-MF-Node-Id`, `X-MF-Timestamp`, `X-MF-Nonce`, `X-MF-Signature` (подпись Ed25519 от `METHOD + PATH + TIMESTAMP + NONCE + SHA256(BODY)`);
   - защита от replay-атак через окно времени (±120 сек) и проверку `nonce` в таблице БД `oc_mf_nonces` (очищается **раз в час** вместе с ретеншном `mf_audit_log` в `SyncQueueJob`).
-- **Транзитная ретрансляция в частичном графе (`POST /s2s/v1/relay`):** при отсутствии прямой связи (или транспортном сбое) запросы идут через связанного промежуточного пира с сохранением сквозной подписи Ed25519; разрешены только `/s2s/v1/health` и `/s2s/v1/resources/*` (без цепочек `/relay`), лимит — **3 хопа**.
+  - **Структурированная диагностика авторизации и `503` vs `403` (`v0.6.9`):** `CryptoService::verifyS2sSignatureWithReason()` различает `missing_headers`, `unknown_node`, `timestamp_format`, `timestamp_skew`, `bad_key_or_sig_encoding`, `bad_key_or_sig_length`, `signature_mismatch`, `replay_nonce` (`HTTP 403`) и `nonce_db_error` (`HTTP 503`). `/s2s/v1/health` и ответы об ошибках возвращают `server_time`, поэтому `probePeer()` (таймаут `8с` + 1 повтор при транспортном сбое) заранее предупреждает о расхождении часов `> ±15с`. Ошибки пишутся в кольцевой JSONL-лог `512 KiB` (`<datadirectory>/mf-s2s-debug.log`) через `S2sDebugService` и доступны администратору в API `/api/v1/debug`, `/api/v1/debug/toggle`, `/api/v1/debug/clear`.
+- **Транзитная ретрансляция в частичном графе (`POST /s2s/v1/relay`):** при отсутствии прямой связи (или транспортном сбое) запросы идут через связанного промежуточного пира со **свежим nonce и timestamp** (исключает `replay_nonce` после таймаута прямой попытки при сохранении сквозной подписи Ed25519); разрешены только `/s2s/v1/health` и `/s2s/v1/resources/*` (без цепочек `/relay`), лимит — **3 хопа**.
 - **Проверка JWT OnlyOffice:** при включённом JWT строго проверяется `alg = HS256` и claim `nbf` (not-before).
 
 ---
@@ -106,7 +107,7 @@ tags: [federation, nextcloud_app, architecture, specification, onlyoffice, mesh]
 
 ---
 
-## 5. Реализованные этапы в `/code` (актуально на `0.6.8`)
+## 5. Реализованные этапы в `/code` (актуально на `0.6.9`)
 - **Этап 1:** Каркас Nextcloud-приложения (`code/mesh_federation`) + локальный многоузловой стенд на Docker (`code/dev-cluster`: $N$ узлов Nextcloud + PostgreSQL + Redis + OnlyOffice DS + Nginx) и скрипт развёртывания ВМ в VirtualBox (`code/dev-cluster/vm/provision_vm.py`).
 - **Этап 2:** Криптография S2S (Ed25519), реестр узлов и произвольных связей (`mf_nodes`, `mf_links`), CLI (`occ mesh:*`), Admin UI и автоматизация Nginx (`mf-nginx-apply`, `install-nginx-helper.sh`, `mf-elevate.py`, `occ mesh:nginx:apply`).
 - **Этап 3:** Реестр федеративных ресурсов (`mf_resources`), гранулярный шаринг с синхронизацией стандартных шар Nextcloud (`NextcloudShareListener`), удаление шар и ресурсов (`BeforeNodeDeletedEvent`) и репликация с защитой от отката (`epoch`/`revision`/`sha256`).
