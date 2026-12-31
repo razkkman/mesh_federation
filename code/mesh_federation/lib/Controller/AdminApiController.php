@@ -19,6 +19,7 @@ use OCA\MeshFederation\Db\SyncQueueMapper;
 use OCA\MeshFederation\Service\CryptoService;
 use OCA\MeshFederation\Service\NginxApplyService;
 use OCA\MeshFederation\Service\NginxConfigService;
+use OCA\MeshFederation\Service\S2sDebugService;
 use OCA\MeshFederation\Service\TopologyService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
@@ -41,6 +42,7 @@ class AdminApiController extends Controller {
         private ResourcePeerMapper $peerMapper,
         private ShareMapper $shareMapper,
         private CryptoService $crypto,
+        private ?S2sDebugService $debug = null,
     ) {
         parent::__construct(Application::APP_ID, $request);
     }
@@ -292,6 +294,59 @@ class AdminApiController extends Controller {
         } catch (\Throwable $e) {
             return new DataResponse(['online' => false, 'error' => $e->getMessage()], Http::STATUS_BAD_GATEWAY);
         }
+    }
+
+    public function getDebugInfo(): DataResponse {
+        if ($this->debug === null) {
+            return new DataResponse(['error' => 'Debug service unavailable'], Http::STATUS_SERVICE_UNAVAILABLE);
+        }
+        $limit = max(1, min(S2sDebugService::MAX_RETAINED_LINES, (int)$this->request->getParam('limit', 100)));
+        try {
+            $queueDepth = count($this->syncQueueMapper->findAll());
+        } catch (\Throwable) {
+            $queueDepth = -1;
+        }
+        $env = $this->debug->getEnvironmentSnapshot($queueDepth);
+        $events = $this->debug->getRecentEvents($limit);
+        $peerNames = [];
+        try {
+            foreach ($this->nodeMapper->findAll() as $n) {
+                $peerNames[$n->getNodeUid()] = $n->getDisplayName();
+            }
+        } catch (\Throwable) {
+            // Keep raw peer_uid when DB is unavailable
+        }
+        foreach ($events as &$ev) {
+            $uid = (string)($ev['peer_uid'] ?? '');
+            if ($uid !== '' && empty($ev['peer_name']) && isset($peerNames[$uid])) {
+                $ev['peer_name'] = $peerNames[$uid];
+            }
+        }
+        unset($ev);
+
+        return new DataResponse([
+            'debug_enabled' => (bool)$env['debug_enabled'],
+            'env' => $env,
+            'peer_diagnostics' => $env['peer_diagnostics'],
+            'events' => $events,
+        ]);
+    }
+
+    public function toggleDebug(): DataResponse {
+        if ($this->debug === null) {
+            return new DataResponse(['error' => 'Debug service unavailable'], Http::STATUS_SERVICE_UNAVAILABLE);
+        }
+        $enabled = (bool)$this->request->getParam('enabled', false);
+        $this->debug->setDebugEnabled($enabled);
+        return new DataResponse(['debug_enabled' => $this->debug->isDebugEnabled()]);
+    }
+
+    public function clearDebugLog(): DataResponse {
+        if ($this->debug === null) {
+            return new DataResponse(['error' => 'Debug service unavailable'], Http::STATUS_SERVICE_UNAVAILABLE);
+        }
+        $this->debug->clear();
+        return new DataResponse(['cleared' => true]);
     }
 
     public function getNginxSnippet(): DataResponse {

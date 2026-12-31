@@ -7,7 +7,7 @@ tags: [federation, nextcloud_app, user_guide, onlyoffice, documentation]
 # `Mesh Federation` User & Admin Guide
 
 > [!NOTE] Documentation Currency
-> This guide covers `mesh_federation` **`0.6.8`** on **Nextcloud 31**, **PHP 8.2/8.3**, **PostgreSQL 14+**, **Nginx**, and **OnlyOffice DocumentServer** (including `onlyoffice-documentserver-unlimited`). Keep this guide updated in lockstep with changes in `/code`.
+> This guide covers `mesh_federation` **`0.6.9`** on **Nextcloud 31**, **PHP 8.2/8.3**, **PostgreSQL 14+**, **Nginx**, and **OnlyOffice DocumentServer** (including `onlyoffice-documentserver-unlimited`). Keep this guide updated in lockstep with changes in `/code`.
 > Both the Nextcloud web UI and the built-in Documentation tab support instant **RU / EN** language switching in the top-right header.
 
 ---
@@ -431,6 +431,31 @@ Other controls in **Connected Nodes**:
 | **Refresh Snippet** | Regenerates the preview config text on screen from the current peer list. **Does not modify Nginx.** |
 | **Copy** | Copies the generated snippet to clipboard for manual deployment. |
 | **Apply to Nginx** | Writes config, tests `nginx -t`, backs up previous files (`/var/backups/mf-nginx/`), and reloads Nginx. May ask once for an OS `sudo` password (never stored). Disabled on Docker clusters where Nginx runs in a separate container. |
+
+### 8.5. S2S Diagnostics & Debug Log (`Nodes & Links` Tab, `v0.6.9`)
+
+If a peer flaps between `online` and `offline` or returns `HTTP 403` / `HTTP 503`, check the clickable badge right under **Status / Ping** in **Connected Nodes**, or scroll down to **S2S Diagnostics & Debug Log** (admins only):
+
+- **Always-on error capture:** All S2S failures (`HTTP >= 400`, transport errors `NET`, and clock drift warnings `> 15s`) are always written to `<datadirectory>/mf-s2s-debug.log` (JSON lines, automatically capped at `512 KiB` / last `200` events). Because it is file-backed, diagnostics keep working even if PostgreSQL fails.
+- **Verbose S2S Debug toggle:** Off by default. Enable it during live troubleshooting to also record successful `200 OK` incoming (`IN`) and outgoing (`OUT`) S2S calls with latency and clock offset.
+- **Environment snapshot cards:** Shows app/PHP version, server UTC clock, `memory_limit` / `max_execution_time`, free space on `datadirectory` and `pull_temp_dir`, `allow_local_remote_servers` / `has_internet_connection`, `trusted_domains` / `trusted_proxies` counts, cron mode/age, queue depth, and log file size.
+- **Copy Report:** Copies a sanitized JSON snapshot (`env`, `peer_diagnostics`, and recent events — no private keys, JWT secrets, bootstrap tokens, or full signatures) to the clipboard.
+- **Clear Log:** Truncates `mf-s2s-debug.log` after confirmation.
+
+**Common reason codes:**
+
+| Reason | HTTP | Meaning & what to check |
+| --- | --- | --- |
+| `missing_headers` | `403` | A reverse proxy stripped one or more `X-MF-*` headers (see `Detail` for which header was missing). |
+| `unknown_node` | `403` | Caller `X-MF-Node-Id` is not registered locally — re-run Handshake on both nodes. |
+| `timestamp_skew` | `403` | Server clocks differ by more than `±120s` — synchronize NTP / `chrony` immediately. |
+| `clock_drift` | `200` | Warning only: clocks differ by `> 15s` (still accepted, sync NTP before it crosses `120s`). |
+| `signature_mismatch` | `403` | Peer `public_key` changed (re-link/rotate), a proxy rewrote the request URI path, or the body was altered. |
+| `replay_nonce` | `403` | Duplicate `X-MF-Nonce` inside the `180s` replay window (retry storm or duplicate forwarding). `sendViaRelay()` always re-signs with a fresh nonce as of `0.6.9`. |
+| `nonce_db_error` | `503` | PostgreSQL error while recording nonce (check DB connections/locks/disk — no longer disguised as `403`). |
+| `timeout` / `connection_reset` | `NET` | Peer PHP-FPM/Nginx timed out or closed the TLS connection early (`probePeer()` waits `8s` and retries once before marking `offline`). |
+| `tls_error` | `NET` | Untrusted/expired certificate or hostname mismatch — install internal `ca.crt` or enable self-signed TLS override. |
+| `dns_error` / `connect_refused` | `NET` | DNS lookup failed or target port/firewall blocked connection. |
 
 ---
 

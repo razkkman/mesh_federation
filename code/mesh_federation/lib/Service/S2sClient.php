@@ -23,6 +23,7 @@ class S2sClient {
         private NodeMapper $nodeMapper,
         private ?LinkMapper $linkMapper = null,
         private ?IConfig $config = null,
+        private ?S2sDebugService $debug = null,
     ) {}
 
     /**
@@ -60,6 +61,9 @@ class S2sClient {
 
         $hasDirectLink = $this->linkMapper === null || $this->linkMapper->findByPeerUid($targetNode->getNodeUid()) !== null;
         if ($hasDirectLink || !$allowRelay) {
+            $startedAt = microtime(true);
+            $rawBody = null;
+            $status = 0;
             try {
                 $client = $this->clientService->newClient();
                 $options = [
@@ -82,22 +86,81 @@ class S2sClient {
                 $status = $response->getStatusCode();
                 $rawBody = $response->getBody();
                 $decoded = json_decode($rawBody, true);
+                $latencyMs = (int)round((microtime(true) - $startedAt) * 1000);
 
                 if ($status >= 400) {
-                    $errMsg = is_array($decoded) ? ($decoded['error'] ?? $rawBody) : $rawBody;
-                    throw new RuntimeException(sprintf('S2S %s %s failed (%d): %s', $method, $url, $status, $errMsg), $status);
+                    $errReason = is_array($decoded) ? trim((string)($decoded['reason'] ?? '')) : '';
+                    $errDetail = is_array($decoded) ? trim((string)($decoded['detail'] ?? '')) : '';
+                    $errMsg = is_array($decoded) ? (string)($decoded['error'] ?? $rawBody) : $rawBody;
+                    $remoteTime = (is_array($decoded) && isset($decoded['server_time']) && is_numeric($decoded['server_time']))
+                        ? (int)$decoded['server_time']
+                        : null;
+                    $skewSec = (is_array($decoded) && isset($decoded['skew_sec']) && is_numeric($decoded['skew_sec']))
+                        ? (int)$decoded['skew_sec']
+                        : ($remoteTime !== null ? ($remoteTime - time()) : null);
+                    $this->debug?->record([
+                        'dir' => 'OUT',
+                        'peer_uid' => $targetNode->getNodeUid(),
+                        'peer_name' => $targetNode->getDisplayName(),
+                        'method' => $method,
+                        'path' => $relativePath,
+                        'http_status' => $status,
+                        'latency_ms' => $latencyMs,
+                        'reason' => $errReason !== '' ? $errReason : ('http_' . $status),
+                        'detail' => $errDetail !== '' ? $errDetail : $errMsg,
+                        'skew_sec' => $skewSec,
+                    ]);
+                    $formatted = $errReason !== ''
+                        ? sprintf('S2S %s %s failed (%d) [%s]: %s', $method, $url, $status, $errReason, $errDetail !== '' ? $errDetail : $errMsg)
+                        : sprintf('S2S %s %s failed (%d): %s', $method, $url, $status, $errMsg);
+                    throw new RuntimeException($formatted, $status);
                 }
+
+                $remoteTime = (is_array($decoded) && isset($decoded['server_time']) && is_numeric($decoded['server_time']))
+                    ? (int)$decoded['server_time']
+                    : ((is_array($decoded) && isset($decoded['time']) && is_numeric($decoded['time'])) ? (int)$decoded['time'] : null);
+                $skewSec = $remoteTime !== null ? ($remoteTime - time()) : null;
+                $this->debug?->record([
+                    'dir' => 'OUT',
+                    'peer_uid' => $targetNode->getNodeUid(),
+                    'peer_name' => $targetNode->getDisplayName(),
+                    'method' => $method,
+                    'path' => $relativePath,
+                    'http_status' => $status,
+                    'latency_ms' => $latencyMs,
+                    'reason' => ($skewSec !== null && abs($skewSec) > S2sDebugService::CLOCK_WARN_SECONDS) ? 'clock_drift' : 'ok',
+                    'detail' => ($skewSec !== null && abs($skewSec) > S2sDebugService::CLOCK_WARN_SECONDS) ? sprintf('skew=%+ds', $skewSec) : '',
+                    'skew_sec' => $skewSec,
+                ]);
 
                 return is_array($decoded) ? $decoded : ['raw' => $rawBody];
             } catch (\Throwable $e) {
+                if ($status < 400) {
+                    $latencyMs = (int)round((microtime(true) - $startedAt) * 1000);
+                    $info = $this->debug !== null
+                        ? $this->debug->classifyError($e, $status, $rawBody)
+                        : ['http_status' => $status, 'reason' => 'network_error', 'detail' => $e->getMessage(), 'skew_sec' => null];
+                    $this->debug?->record([
+                        'dir' => 'OUT',
+                        'peer_uid' => $targetNode->getNodeUid(),
+                        'peer_name' => $targetNode->getDisplayName(),
+                        'method' => $method,
+                        'path' => $relativePath,
+                        'http_status' => $info['http_status'],
+                        'latency_ms' => $latencyMs,
+                        'reason' => $info['reason'],
+                        'detail' => $info['detail'],
+                        'skew_sec' => $info['skew_sec'],
+                    ]);
+                }
                 if (!$allowRelay || (int)$e->getCode() > 0 || $this->linkMapper === null) {
                     throw $e;
                 }
-                return $this->sendViaRelay($localNode, $targetNode, $method, $fullPath, $body, $signHeaders, $timeout, $e);
+                return $this->sendViaRelay($localNode, $targetNode, $method, $fullPath, $body, $timeout, $e);
             }
         }
 
-        return $this->sendViaRelay($localNode, $targetNode, $method, $fullPath, $body, $signHeaders, $timeout);
+        return $this->sendViaRelay($localNode, $targetNode, $method, $fullPath, $body, $timeout);
     }
 
     /**
@@ -150,7 +213,6 @@ class S2sClient {
         string $method,
         string $fullPath,
         string $body,
-        array $innerSignHeaders,
         int $timeout,
         ?\Throwable $directErr = null,
     ): array {
@@ -168,13 +230,16 @@ class S2sClient {
                 continue;
             }
             try {
+                // Always sign a fresh nonce/timestamp for the inner relayed request so a timed-out
+                // direct attempt that already reached the target does not trigger replay_nonce.
+                $freshInnerHeaders = $this->crypto->signS2sRequest($localNode->getNodeUid(), $method, $fullPath, $body);
                 $relayPayload = [
                     'target_node_uid' => $targetNode->getNodeUid(),
                     'method' => strtoupper($method),
                     'path' => $fullPath,
                     'body' => $body,
                     'hops' => 3,
-                    'signed_headers' => $innerSignHeaders,
+                    'signed_headers' => $freshInnerHeaders,
                 ];
                 return $this->requestJson($relayNode, 'POST', '/s2s/v1/relay', $relayPayload, max(10, $timeout + 4), false);
             } catch (\Throwable $e) {
@@ -279,6 +344,16 @@ class S2sClient {
                 ]);
                 $status = $response->getStatusCode();
                 if ($status >= 400 && $status !== 416) {
+                    $this->debug?->record([
+                        'dir' => 'OUT',
+                        'peer_uid' => $targetNode->getNodeUid(),
+                        'peer_name' => $targetNode->getDisplayName(),
+                        'method' => 'GET',
+                        'path' => $relativePath,
+                        'http_status' => $status,
+                        'reason' => 'http_' . $status,
+                        'detail' => sprintf('streaming pull failed (attempt %d/%d)', $attempt, $maxAttempts),
+                    ]);
                     throw new RuntimeException('Failed to stream binary from peer: HTTP ' . $status, $status);
                 }
                 if ($offset > 0) {
@@ -303,6 +378,19 @@ class S2sClient {
                 return $tmpPath;
             } catch (\Throwable $e) {
                 $lastError = $e;
+                if ((int)$e->getCode() === 0 && $this->debug !== null) {
+                    $info = $this->debug->classifyError($e, 0);
+                    $this->debug->record([
+                        'dir' => 'OUT',
+                        'peer_uid' => $targetNode->getNodeUid(),
+                        'peer_name' => $targetNode->getDisplayName(),
+                        'method' => 'GET',
+                        'path' => $relativePath,
+                        'http_status' => 0,
+                        'reason' => $info['reason'],
+                        'detail' => sprintf('attempt %d/%d: %s', $attempt, $maxAttempts, $info['detail']),
+                    ]);
+                }
                 if ($offset > 0 && file_exists($partPath)) {
                     $in = @fopen($partPath, 'rb');
                     $out = @fopen($tmpPath, 'ab');
@@ -328,24 +416,55 @@ class S2sClient {
     public function sendHandshake(string $targetBaseUrl, array $payload, int $timeout = 8): array {
         $baseUrl = rtrim($targetBaseUrl, '/');
         $url = $baseUrl . '/index.php/apps/mesh_federation/s2s/v1/handshake';
-        $client = $this->clientService->newClient();
-        $response = $client->post($url, [
-            'headers' => [
-                'Content-Type' => 'application/json',
-                'Accept' => 'application/json',
-            ],
-            'body' => (string)json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-            'timeout' => $timeout,
-            'connect_timeout' => 4,
-            'verify' => !$this->crypto->isAllowInsecureTls(),
-        ]);
+        $startedAt = microtime(true);
+        try {
+            $client = $this->clientService->newClient();
+            $response = $client->post($url, [
+                'headers' => [
+                    'Content-Type' => 'application/json',
+                    'Accept' => 'application/json',
+                ],
+                'body' => (string)json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                'timeout' => $timeout,
+                'connect_timeout' => 4,
+                'verify' => !$this->crypto->isAllowInsecureTls(),
+            ]);
 
-        $decoded = json_decode($response->getBody(), true);
-        if ($response->getStatusCode() >= 400) {
-            $err = is_array($decoded) ? ($decoded['error'] ?? $response->getBody()) : $response->getBody();
-            throw new RuntimeException('Handshake failed: ' . $err, $response->getStatusCode());
+            $status = $response->getStatusCode();
+            $decoded = json_decode($response->getBody(), true);
+            $latencyMs = (int)round((microtime(true) - $startedAt) * 1000);
+            if ($status >= 400) {
+                $err = is_array($decoded) ? (string)($decoded['error'] ?? $response->getBody()) : $response->getBody();
+                $reason = is_array($decoded) ? (string)($decoded['reason'] ?? ('http_' . $status)) : ('http_' . $status);
+                $this->debug?->record([
+                    'dir' => 'OUT',
+                    'peer_name' => (string)(parse_url($baseUrl, PHP_URL_HOST) ?: $baseUrl),
+                    'method' => 'POST',
+                    'path' => '/s2s/v1/handshake',
+                    'http_status' => $status,
+                    'latency_ms' => $latencyMs,
+                    'reason' => $reason,
+                    'detail' => $err,
+                ]);
+                throw new RuntimeException('Handshake failed: ' . $err, $status);
+            }
+
+            return is_array($decoded) ? $decoded : [];
+        } catch (\Throwable $e) {
+            if ((int)$e->getCode() < 400 && $this->debug !== null) {
+                $info = $this->debug->classifyError($e, (int)$e->getCode());
+                $this->debug->record([
+                    'dir' => 'OUT',
+                    'peer_name' => (string)(parse_url($baseUrl, PHP_URL_HOST) ?: $baseUrl),
+                    'method' => 'POST',
+                    'path' => '/s2s/v1/handshake',
+                    'http_status' => $info['http_status'],
+                    'latency_ms' => (int)round((microtime(true) - $startedAt) * 1000),
+                    'reason' => $info['reason'],
+                    'detail' => $info['detail'],
+                ]);
+            }
+            throw $e;
         }
-
-        return is_array($decoded) ? $decoded : [];
     }
 }

@@ -5,7 +5,7 @@
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](LICENSE)
 [![Nextcloud](https://img.shields.io/badge/Nextcloud-31-0082c9.svg)](https://nextcloud.com/)
 [![PHP](https://img.shields.io/badge/PHP-8.2%20%2F%208.3-777bb4.svg)](https://www.php.net/)
-[![Version](https://img.shields.io/badge/version-0.6.8-green.svg)](code/mesh_federation/appinfo/info.xml)
+[![Version](https://img.shields.io/badge/version-0.6.9-green.svg)](code/mesh_federation/appinfo/info.xml)
 
 ---
 
@@ -45,6 +45,7 @@ Every collaborator across $N$ independent Nextcloud sites joins the **exact same
 - **Native Nextcloud Integration:** Recursive storage file picker with live path filter across subfolders, automatic `/Federation/` folder provisioning, transparent file-click interception (`files-action.js`) for OnlyOffice formats, bi-directional share & unshare sync (`NextcloudShareListener`), and deletion cleanup (`BeforeNodeDeletedEvent`).
 - **Air-Gapped Ready & Internal CA Support:** Zero external CDN/npm/composer dependencies; supports private root `ca.crt` trust (OS + `occ security:certificates:import` + DS container mount) as well as per-node `--allow-insecure-tls` and `--ds-jwt-enabled` toggles.
 - **Mesh Folder Sync, Share Expiry, Conflicts & Observability (`v0.6.5`):** Watch & auto-publish subfolders (`mf_folders`), set share `R`/`R/W` permissions and expiration dates (`expires_at`), resolve `STATE_CONFLICT` copies and inspect `mf_audit_log` directly in the UI, perform graceful manual Active Master handoffs, relay signed S2S traffic through intermediate peers in partial meshes (`/s2s/v1/relay`), resume large pulls via HTTP `Range` (`206`) with configurable `pull_temp_dir` & disk-space checks, enable strict Nginx `proxy_ssl_verify` with internal `ca.crt`, rotate Ed25519 keys / regenerate TTL `bootstrap_token`, and scrape `GET /api/v1/metrics?format=prometheus` or `occ mesh:status --json`.
+- **Built-in S2S Diagnostics & Debug Log (`v0.6.9`):** Exact S2S rejection reasons (`missing_headers`, `unknown_node`, `timestamp_skew`, `signature_mismatch`, `replay_nonce`, `nonce_db_error` returning HTTP `503` instead of `403`), transport classification (`timeout`, `tls_error`, `dns_error`, `connect_refused`, `connection_reset`), proactive clock drift warnings (`> 15s` via `server_time` in `/s2s/v1/health`), clickable diagnostic chips under **Connected Nodes**, a capped `512 KiB` JSONL ring log (`<datadirectory>/mf-s2s-debug.log`) that works even during DB outages, fresh-nonce signing in `sendViaRelay()`, and `probePeer()` retry hardening (`8s` timeout + 1 transient retry).
 - **Bilingual UI & Docs (`EN | RU`):** Instant `EN | RU` language switcher in the header (persisted in `localStorage`, defaulting to Nextcloud/browser locale) covering both the dashboard, OnlyOffice editor status bar, and built-in documentation reader.
 
 ---
@@ -104,7 +105,7 @@ For Windows hosts using VirtualBox, see `code/dev-cluster/vm/provision_vm.py` in
 python code/build_package.py
 
 # Deploy archive on each Nextcloud VM (occ upgrade applies Version0002Date20261226000000 when upgrading from <= 0.6.4)
-sudo tar -xzf mesh_federation-0.6.8.tar.gz -C /var/www/nextcloud/custom_apps/
+sudo tar -xzf mesh_federation-0.6.9.tar.gz -C /var/www/nextcloud/custom_apps/
 sudo chown -R www-data:www-data /var/www/nextcloud/custom_apps/mesh_federation
 sudo -u www-data php /var/www/nextcloud/occ app:enable mesh_federation
 sudo -u www-data php /var/www/nextcloud/occ upgrade
